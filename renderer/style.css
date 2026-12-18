@@ -278,3 +278,7 @@ main{padding-top:0}.bar{margin-top:0}
 .lp details{border:1px solid var(--edge);border-radius:6px;padding:8px 10px}.lp summary{cursor:pointer}
 .lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px 14px;margin-top:10px}
 .lopt{display:flex;flex-direction:row;align-items:center;gap:8px;cursor:pointer}.lopt input{width:auto;margin:0}
+
+.menu .tools .btn{min-width:0}.menu .tools .push{margin-left:auto}
+.menu select.mini{padding:2px 6px;margin-left:10px;font-size:12px;width:150px}
+.menu .tools{align-items:center}
