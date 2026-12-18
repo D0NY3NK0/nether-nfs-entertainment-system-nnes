@@ -170,7 +170,7 @@ H('settings:get', 'admin', () => { const { osToken, osPassEnc, ...rest } = rd('s
 const cleanKey = k => String(k || '').replace(/["'`]/g, '').replace(/^\s*api-?key\s*[:=]/i, '').replace(/[\s\u200b-\u200f\u2060\ufeff]/g, '');
 H('settings:set', 'admin', s => {
   const old = rd('settings.json', {}), osUser = String(s.osUser || '').trim();
-  const next = { ...old, omdbKey: String(s.omdbKey || '').trim(), probeTool: String(s.probeTool || '').trim(), omdbLimit: parseInt(s.omdbLimit, 10) || 1000, playerPath: String(s.playerPath || '').trim(), playMode: s.playMode === 'drive' ? 'drive' : 'stream',
+  const next = { ...old, omdbKey: String(s.omdbKey || '').trim(), probeTool: String(s.probeTool || '').trim(), omdbLimit: parseInt(s.omdbLimit, 10) || 1000, playerPath: String(s.playerPath || '').trim(), playMode: s.playMode === 'drive' ? 'drive' : 'stream', understand: ['hr', 'gb', 'both'].includes(s.understand) ? s.understand : 'none',
     osKey: cleanKey(s.osKey), osUser, osLimit: parseInt(s.osLimit, 10) || '' };
   if (osUser !== (old.osUser || '')) { delete next.osToken; delete next.osPassEnc; }       // a different account: forget the old login
   wr('settings.json', next); return true;
@@ -215,7 +215,7 @@ async function scanServer(s, job) {
   const items = sc.buildLibrary(entries), pc = mem('probe.json');
   for (const it of items) {
     const c = pc[s.id + '|' + it._probe.sig];
-    if (c) c.fail ? (it.probeFail = true) : sc.applyInfo(it, c);
+    if (c) c.fail ? (it.probeFail = true) : Array.isArray(c.alang) ? sc.applyInfo(it, c) : 0;      // older cache entries lack the audio languages: read them again
   }
   return items;
 }
@@ -258,7 +258,7 @@ async function probeRun(s, items, token) {
     pc[s.id + '|' + it._probe.sig] = info || { fail: 1 };
     if (info) sc.applyInfo(it, info); else it.probeFail = true;
     done++;
-    send('probe', { sid: s.id, id: it.id, info: info ? { quality: it.quality, audio: it.audio, subs: it.subs } : null });
+    send('probe', { sid: s.id, id: it.id, info: info ? { quality: it.quality, audio: it.audio, subs: it.subs, ...alangInfo(s.id, it) } : null });
   };
   prog();
   try {
@@ -429,13 +429,25 @@ H('lib:scan', 'user', async (id, force) => {
     finally { if (scanJobs.get(id) === job) scanJobs.delete(id); }
   }
   const items = scans.get(id), admin = session.role === 'admin';
-  const out = items.map(({ _probe, fileSubs, probeFail, _files, _dir, ...it }) => ({ ...it, meta: metaOf(id, it),
+  const out = items.map(({ _probe, fileSubs, probeFail, _files, _dir, ...it }) => ({ ...it, ...alangInfo(id, it), meta: metaOf(id, it),
     ...(admin ? { loc: _dir ? { kind: 'folder', path: _dir, vids: _files.vids.length, n: _files.vids.length + _files.subs.length } : { kind: 'files', path: _files.vids[0], vids: _files.vids.length, n: _files.vids.length + _files.subs.length } } : {}) }));
   const token = crypto.randomBytes(4).toString('hex');
   enrichToken.set(id, token); probeToken.set(id, token);
   enrich(id, items, token);
   probeRun(s, items, token);
-  return { items: out, perms: permsOf.get(id) || null, quota: quota() };
+  return { items: out, perms: permsOf.get(id) || null, quota: quota(), understand: rd('settings.json', {}).understand || 'none' };
+});
+
+/* ---------- audio language: read from the file, or stated by hand ---------- */
+// audlang.json holds the language an admin says a title's audio is in ('hr' = Croatian/Serbian/Bosnian, 'gb' = English), for files whose audio track has no language tag.
+const alangInfo = (sid, it) => {
+  const by = mem('audlang.json')[ovKey(sid, it.id)] || null;
+  return { alang: [...new Set([...(it.alang || []), ...(by ? [by] : [])])], alangOv: by };
+};
+H('audio:set', 'admin', (sid, id, lang) => {
+  const it = itemOf(sid, id), al = mem('audlang.json'), k = ovKey(sid, id);
+  if (lang === 'hr' || lang === 'gb') al[k] = lang; else delete al[k];
+  flush('audlang.json'); return alangInfo(sid, it);
 });
 
 /* ---------- rename / move / delete (admin) ---------- */
@@ -494,6 +506,7 @@ function migrate(sid, it, pairs) {
   if (it.type === 'movie' && pairs.length) {
     const ov = mem('overrides.json'), old = ovKey(sid, it.id), nid = ovKey(sid, sc.md5('movie|' + pairs[0][1]));
     if (ov[old]) { ov[nid] = ov[old]; delete ov[old]; flush('overrides.json'); }
+    const al = mem('audlang.json'); if (al[old]) { al[nid] = al[old]; delete al[old]; flush('audlang.json'); }
   }
   const pc = mem('probe.json');
   for (const [from, to] of pairs) for (const k of Object.keys(pc)) {
@@ -561,6 +574,7 @@ H('item:delete', 'admin', async (sid, id, confirmTitle) => {
   return withFs(s, async f => {
     if (it._dir) await f.removeTree(it._dir); else for (const p of filesOf(it)) await f.removeFile(p);
     const ov = mem('overrides.json'); delete ov[ovKey(sid, it.id)]; flush('overrides.json');
+    const al = mem('audlang.json'); delete al[ovKey(sid, it.id)]; flush('audlang.json');
     scans.delete(sid); return true;
   });
 });

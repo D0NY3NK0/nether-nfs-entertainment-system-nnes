@@ -143,7 +143,7 @@ function miAudio(t) {
 function parseProbe(tool, text) {
   let j;
   try { j = JSON.parse(text); } catch { return null; }
-  const info = { quality: null, audio: [], subs: [] };
+  const info = { quality: null, audio: [], subs: [], alang: [] };
   if (tool === 'mediainfo') {
     const tr = (j.media && j.media.track) || [];
     if (!tr.length) return null;
@@ -151,6 +151,7 @@ function parseProbe(tool, text) {
     if (v) info.quality = qFromDims(+v.Width || 0, +v.Height || 0);
     info.audio = uniq(tr.filter(t => t['@type'] === 'Audio').flatMap(miAudio)).slice(0, 3);
     info.subs = uniq(tr.filter(t => t['@type'] === 'Text').map(t => langOf(t.Language, t.Title)));
+    info.alang = uniq(tr.filter(t => t['@type'] === 'Audio').map(t => langOf(t.Language, t.Title)).filter(l => l !== '?'));
   } else {
     const st = j.streams || [];
     if (!st.length) return null;
@@ -158,6 +159,7 @@ function parseProbe(tool, text) {
     if (v) info.quality = qFromDims(v.width || 0, v.height || 0);
     info.audio = uniq(st.filter(x => x.codec_type === 'audio').flatMap(ffAudio)).slice(0, 3);
     info.subs = uniq(st.filter(x => x.codec_type === 'subtitle').map(x => langOf(x.tags && x.tags.language, x.tags && x.tags.title)));
+    info.alang = uniq(st.filter(x => x.codec_type === 'audio').map(x => langOf(x.tags && x.tags.language, x.tags && x.tags.title)).filter(l => l !== '?'));
   }
   return info;
 }
@@ -166,6 +168,7 @@ function applyInfo(it, info) {
   if (info.quality) it.quality = info.quality;
   if (info.audio && info.audio.length) it.audio = info.audio;
   it.subs = uniq([...(it.fileSubs || []), ...(info.subs || [])]);
+  it.alang = info.alang || [];
   it.probed = true;
 }
 

@@ -271,3 +271,5 @@ main{padding-top:0}.bar{margin-top:0}
 .toolbox input[type=checkbox],.inl input[type=checkbox]{width:auto;min-width:0;margin:0 6px 0 0;padding:0;vertical-align:middle}
 .toolbox .inl{display:inline-flex;align-items:center;margin:0}
 .toolbox .inl{flex-direction:row;gap:4px}
+
+.aud{display:inline-flex;align-items:center;gap:4px;font-size:12px;opacity:.9}.aud .flag{height:12px}
