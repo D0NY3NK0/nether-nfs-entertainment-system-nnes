@@ -59,16 +59,26 @@ function audioBadge(a) {
   if (/^(AC3|EAC3|TrueHD|Atmos)$/.test(a)) return `<span class="badge a-dolby" title="Audio">${dolbyIcon}${esc(a === 'EAC3' ? 'DD+' : a === 'AC3' ? 'DD' : a)}</span>`;
   return `<span class="badge a-other" title="Audio">${esc(a)}</span>`;
 }
-const flag = c => `<svg class="flag" viewBox="0 0 60 30" role="img" aria-label="${c === 'gb' ? 'English' : 'Croatian/Balkan'} subtitles"><title>${c === 'gb' ? 'English subtitles' : 'Croatian / Serbian / Bosnian subtitles'}</title><use href="#flag-${c}"/></svg>`;
+const LANGS = window.NNES_LANGS;
+// one language as a flag, or as a small code badge when no single country fits
+const flag = (k, what) => {
+  const l = LANGS.byKey[k]; if (!l) return '';
+  const name = esc(l.name + (what ? ' ' + what : ''));
+  if (l.flag === 'symbol') return `<svg class="flag" viewBox="0 0 60 30" role="img" aria-label="${name}"><title>${name}</title><use href="#flag-${k === 'en' ? 'gb' : k}"/></svg>`;
+  if (l.flag) return `<svg class="flag" viewBox="0 0 60 30" role="img" aria-label="${name}"><title>${name}</title>${l.flag}</svg>`;
+  return `<span class="lbadge" title="${name}">${k.toUpperCase()}</span>`;
+};
+const mySubs = () => S.subLangs || ['en', 'hr'];
 // Audio in a language the person understands (Settings) means missing subtitles are not missing
-const understoodLangs = () => ({ hr: ['hr'], gb: ['gb'], both: ['gb', 'hr'] }[S.understand] || []);
-const covered = it => (it.alang || []).find(l => understoodLangs().includes(l)) || null;
+const covered = it => (it.alang || []).find(l => (S.audioLangs || []).includes(l)) || null;
 const lacksSubs = it => !it.subs.length && !covered(it);
 function flags(subs, it) {
   const cv = !subs.length && it && covered(it);
-  if (cv) return `<span class="aud" title="The audio is in a language you understand, so no subtitles are needed">&#9835; ${flag(cv)}</span>`;
+  if (cv) return `<span class="aud" title="The audio is in a language you understand, so no subtitles are needed">&#9835; ${flag(cv, 'audio')}</span>`;
   if (!subs.length) return '<span class="nosub">no subs</span>';
-  return ['gb', 'hr'].filter(c => subs.includes(c)).map(flag).join('') + (subs.includes('?') ? '<span class="sub-tag" title="Subtitle file, language unknown">SUB</span>' : '');
+  const known = subs.filter(k => k !== '?' && LANGS.byKey[k]), mine = mySubs();
+  const ordered = [...mine.filter(k => known.includes(k)), ...known.filter(k => !mine.includes(k))], shown = ordered.slice(0, 4), more = ordered.length - shown.length;
+  return shown.map(k => flag(k, 'subtitles')).join('') + (more > 0 ? `<span class="sub-tag" title="${esc(ordered.slice(4).map(LANGS.name).join(', '))}">+${more}</span>` : '') + (subs.includes('?') ? '<span class="sub-tag" title="Subtitle file, language unknown">SUB</span>' : '');
 }
 const genreChip = g => `<span class="chip" style="color:${gcol(g)};border-color:${gcol(g)}">${esc(g)}</span>`;
 
@@ -185,7 +195,7 @@ async function loadLib(force) {
   try {
     const r = await api.lib.scan(sid, force); if (sid !== S.sid) return;
     S.quota = r.quota || S.quota; renderQuota();
-    if (r.cancelled) { S.note = 'Scan stopped'; toast('Scan stopped'); } else { S.items = r.items; S.perms = r.perms || null; S.understand = r.understand || 'none'; }
+    if (r.cancelled) { S.note = 'Scan stopped'; toast('Scan stopped'); } else { S.items = r.items; S.perms = r.perms || null; S.subLangs = r.subLangs; S.audioLangs = r.audioLangs; }
   }
   catch (e) { if (sid !== S.sid) return; S.items = []; S.err = e.message; }
   S.act.scan = false; S.scanning = false; renderAct(); renderPerm(); render(); loadDisk(sid);
@@ -235,7 +245,8 @@ function clSection(key, title, sub, rows, extra = '') {
 function cleanupView() {
   const v = $('#view'); if (!v) return;
   const dups = findDuplicates(), reclaim = dups.reduce((s, g) => s + g.slice(1).reduce((x, i) => x + i.size, 0), 0);
-  const f = S.cl.subs, noSub = S.items.filter(i => !covered(i) && (f === 'none' ? !i.subs.length : f === 'gb' ? !i.subs.includes('gb') : !i.subs.includes('hr'))).sort((a, b) => b.size - a.size);
+  const mine = mySubs(), subOpts = [['none', 'no subtitles at all'], ...(mine.length > 1 ? [['mine', 'none in my languages']] : []), ...mine.map(k => [k, 'no ' + LANGS.name(k) + ' subtitles'])];
+  const f = subOpts.some(o => o[0] === S.cl.subs) ? S.cl.subs : 'none', noSub = S.items.filter(i => !covered(i) && (f === 'none' ? !i.subs.length : f === 'mine' ? !mine.some(k => i.subs.includes(k)) : !i.subs.includes(f))).sort((a, b) => b.size - a.size);
   const big = S.items.filter(i => S.cl.big === 'all' || i.type === S.cl.big).sort((a, b) => b.size - a.size).slice(0, 25);
   const low = S.items.filter(i => i.quality === 'SD' || i.quality === '720p').sort((a, b) => (QRANK[a.quality] || 0) - (QRANK[b.quality] || 0) || b.size - a.size);
   const total = S.items.reduce((s, i) => s + i.size, 0);
@@ -250,7 +261,7 @@ function cleanupView() {
   <section class="panel"><h2>Duplicates <small>${dups.length}</small></h2><p class="note">The same title and year found more than once, for example as 720p and 1080p. The best version is the highest resolution, then the biggest file. Check audio and subtitles before deleting: the smaller copy may be the one with the language you need.</p>
     ${dups.length ? `<table class="cltbl"><thead><tr><th>Title</th><th>Quality</th><th>Audio</th><th>Size</th><th>Subs</th></tr></thead>${(S.cl.more.dups ? dupRows : dupRows.slice(0, 10)).join('')}</table>${dups.length > 10 ? `<button class="btn sm" data-clmore="dups">${S.cl.more.dups ? 'Show less' : 'Show all ' + dups.length}</button>` : ''}` : '<div class="empty">No duplicates found. Nice and tidy.</div>'}</section>
   ${clSection('subs', 'Missing subtitles', 'Biggest first. Titles whose audio is in a language you understand are left out (Settings).', noSub.map(i => clRow(i)),
-    `<label class="inl">Show titles with <select data-clsel="subs"><option value="none"${f === 'none' ? ' selected' : ''}>no subtitles at all</option><option value="gb"${f === 'gb' ? ' selected' : ''}>no English subtitles</option><option value="hr"${f === 'hr' ? ' selected' : ''}>no Croatian subtitles</option></select></label>`)}
+    `<label class="inl">Show titles with <select data-clsel="subs">${subOpts.map(([v, t]) => `<option value="${v}"${f === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`)}
   ${clSection('big', 'Biggest titles', 'The 25 titles that take the most room.', big.map(i => clRow(i)),
     `<label class="inl">Show <select data-clsel="big"><option value="all"${S.cl.big === 'all' ? ' selected' : ''}>movies and series</option><option value="movie"${S.cl.big === 'movie' ? ' selected' : ''}>movies only</option><option value="show"${S.cl.big === 'show' ? ' selected' : ''}>series only</option></select></label>`)}
   ${clSection('low', 'Below Full HD', 'SD and 720p titles, worst first. Candidates for an upgrade. Titles without a detected quality are not listed.', low.map(i => clRow(i)))}`;
@@ -280,7 +291,7 @@ function exportRows() {
     Title: it.title, Year: it.year || '', Type: it.type === 'show' ? 'Series' : 'Movie', Genres: (m.genres || []).join(', '),
     IMDb: m.imdb ?? '', RottenTomatoes: m.rt != null ? m.rt + '%' : '', Quality: it.quality || '', Container: it.container || '',
     Audio: (it.audio || []).join(', '), Episodes: it.type === 'show' ? it.episodes : '', SizeGB: (it.size / 2 ** 30).toFixed(2),
-    AudioLanguages: (it.alang || []).map(s => s === 'gb' ? 'English' : 'Croatian/Serbian/Bosnian').join(', '), Subtitles: (it.subs || []).map(s => s === 'gb' ? 'English' : s === 'hr' ? 'Croatian' : s).join(', '), IMDbLink: m.imdbId ? 'https://www.imdb.com/title/' + m.imdbId + '/' : '' }; });
+    AudioLanguages: (it.alang || []).map(LANGS.name).join(', '), Subtitles: (it.subs || []).map(LANGS.name).join(', '), IMDbLink: m.imdbId ? 'https://www.imdb.com/title/' + m.imdbId + '/' : '' }; });
 }
 function exportHtml(rows) {
   const cols = Object.keys(rows[0] || { Title: 1 }).filter(c => c !== 'IMDbLink');
@@ -357,7 +368,7 @@ function filtered() {
     if (f.genre !== 'all' && !g.includes(f.genre)) return false;
     if (f.quality !== 'all' && it.quality !== f.quality) return false;
     if (f.sub === 'none' && !lacksSubs(it)) return false;
-    if ((f.sub === 'gb' || f.sub === 'hr') && !it.subs.includes(f.sub)) return false;
+    if (f.sub !== 'all' && f.sub !== 'none' && !it.subs.includes(f.sub)) return false;
     return true;
   });
   const n = x => x || 0;
@@ -367,12 +378,13 @@ function filtered() {
 }
 function libraryView() {
   const f = S.f, genres = [...new Set(S.items.flatMap(i => (i.meta && i.meta.genres) || []))].sort();
+  if (f.sub !== 'all' && f.sub !== 'none' && !mySubs().includes(f.sub)) f.sub = 'all';
   const sel = (id, label, opts, val) => `<label>${label}<select id="${id}">${opts.map(([v, t]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
   $('#view').innerHTML = `<div class="bar"><label class="grow">Search<input id="fq" placeholder="Title, year or genre" value="${esc(f.q)}"></label>
     ${sel('ft', 'Type', [['all', 'All'], ['movie', 'Movies'], ['show', 'Series']], f.type)}
     ${sel('fg', 'Genre', [['all', 'All genres'], ...genres.map(g => [g, g])], f.genre)}
     ${sel('fqq', 'Quality', [['all', 'Any'], ['4K', '4K'], ['1080p', '1080p'], ['720p', '720p'], ['SD', 'SD']], f.quality)}
-    ${sel('fs', 'Subtitles', [['all', 'Any'], ['gb', 'English'], ['hr', 'Croatian / Balkan'], ['none', 'None']], f.sub)}
+    ${sel('fs', 'Subtitles', [['all', 'Any'], ...mySubs().map(k => [k, LANGS.name(k)]), ['none', 'None']], f.sub)}
     ${sel('fo', 'Sort by', [['title', 'Title'], ['imdb', 'IMDb score'], ['rt', 'Rotten Tomatoes'], ['size', 'Size'], ['year', 'Year']], f.sort)}
     <span class="count" id="cnt"></span><span class="xport"><button class="btn sm" data-export="csv" title="Save the titles shown here as a spreadsheet file">Export CSV</button><button class="btn sm" data-export="html" title="Save the titles shown here as a web page you can share">Export HTML</button></span></div><div id="qb">${quotaBanner()}</div><div class="grid" id="grid"></div>`;
   const bind = (id, key) => $(id).oninput = e => { f[key] = e.target.value; drawGrid(); };
@@ -388,6 +400,9 @@ function drawGrid() {
 }
 
 /* ---------- settings ---------- */
+// a collapsible list of languages with ticks; the hidden input carries the chosen keys ("en,hr") so the settings form can send them
+const langPicker = (name, label, selected) => `<div class="wide lp"><input type="hidden" name="${name}" value="${esc(selected.join(','))}"><details><summary><b>${label}:</b> <span data-lpsum="${name}">${selected.length ? esc(selected.map(LANGS.name).join(', ')) : 'none'}</span></summary>
+  <div class="lgrid">${LANGS.list.map(l => `<label class="lopt"><input type="checkbox" data-lp="${name}" value="${l.key}"${selected.includes(l.key) ? ' checked' : ''}>${flag(l.key)}<span>${esc(l.name)}</span></label>`).join('')}</div></details></div>`;
 const appearancePanel = () => `<section class="panel"><h2>Appearance</h2><div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button type="button" class="theme${k === S.theme ? ' on' : ''}" data-theme-pick="${k}"><span class="sw">${t.sw.map(c => `<i style="background:${c}"></i>`).join('')}</span><b>${t.name}</b><small>${t.note}</small></button>`).join('')}</div>
   <p class="note">The choice is remembered per user on this PC.</p></section>`;
 async function settingsView() {
@@ -438,7 +453,8 @@ async function settingsView() {
     <div class="wide toolbox"><span id="toolst">Checking for MediaInfo...</span><button type="button" class="btn sm" id="tooldl" hidden>Download MediaInfo</button></div>
     <label class="wide">OpenSubtitles API key (for Find subtitles)<input name="osKey" type="password" autocomplete="off" value="${esc(set.osKey || '')}" placeholder="from opensubtitles.com > API consumers"></label>
     <label>OpenSubtitles user name (optional)<input name="osUser" autocomplete="off" value="${esc(set.osUser || '')}" placeholder="raises the daily limit"></label>
-    <label class="wide">Audio languages I understand without subtitles<select name="understand"><option value="none"${!set.understand || set.understand === 'none' ? ' selected' : ''}>None: every title should have subtitles</option><option value="hr"${set.understand === 'hr' ? ' selected' : ''}>Croatian / Serbian / Bosnian</option><option value="gb"${set.understand === 'gb' ? ' selected' : ''}>English</option><option value="both"${set.understand === 'both' ? ' selected' : ''}>Both</option></select></label>
+    ${langPicker('subLangs', 'Subtitle languages I want (used for the search, the flags and the filters)', set.subLangs || ['en', 'hr'])}
+    ${langPicker('audioLangs', 'Audio languages I understand without subtitles', set.audioLangs || [])}
     <label>Daily download limit<input name="osLimit" inputmode="numeric" value="${esc(set.osLimit || '')}" placeholder="empty = 5, or 20 signed in"></label>
     <div class="wide toolbox"><span id="osst">Checking OpenSubtitles...</span></div>
     <div class="wide toolbox"><input id="ospw" type="password" autocomplete="off" placeholder="OpenSubtitles password"><label class="inl"><input type="checkbox" id="osrem"> Remember (encrypted by Windows)</label><button type="button" class="btn sm" id="ossign">Sign in</button><button type="button" class="btn sm" id="ostest" title="Free: checks the API key and your account, no download is used">Test</button><button type="button" class="btn sm" id="ossout" hidden>Sign out</button></div>
@@ -504,8 +520,14 @@ async function settingsView() {
   };
   $('#ossout').onclick = async () => { try { await api.subs.logout(); toast('Signed out of OpenSubtitles'); osStatus(); } catch (err) { toast(err.message, true); } };
   osStatus();
+  $('#gf').addEventListener('change', e => {
+    const cb = e.target.closest('[data-lp]'); if (!cb) return;
+    const name = cb.dataset.lp, keys = [...$('#gf').querySelectorAll(`[data-lp="${name}"]:checked`)].map(x => x.value);
+    $('#gf').elements[name].value = keys.join(',');
+    document.querySelector(`[data-lpsum="${name}"]`).textContent = keys.length ? keys.map(LANGS.name).join(', ') : 'none';
+  });
   $('#gf').onsubmit = async ev => {
-    ev.preventDefault(); try { const v = Object.fromEntries(new FormData(ev.target)); await api.settings.set(v); S.understand = v.understand || 'none'; refreshView(); toast('Settings saved'); toolStatus(); osStatus(); } catch (err) { toast(err.message, true); }
+    ev.preventDefault(); try { const v = Object.fromEntries(new FormData(ev.target)); await api.settings.set(v); S.subLangs = String(v.subLangs || '').split(',').filter(Boolean); S.audioLangs = String(v.audioLangs || '').split(',').filter(Boolean); refreshView(); toast('Settings saved'); toolStatus(); osStatus(); } catch (err) { toast(err.message, true); }
   };
   v.onclick = async ev => {
     const tp = ev.target.closest('[data-theme-pick]'); if (tp) return applyTheme(tp.dataset.themePick, true);
@@ -572,10 +594,10 @@ function itemMenu(id) {
       ${m.writers && m.writers.length ? `<dt>Writer</dt><dd>${esc(m.writers.slice(0, 4).join(', '))}</dd>` : ''}
       ${m.runtime || m.rated ? `<dt>Runtime</dt><dd>${esc([m.runtime, m.rated && 'rated ' + m.rated].filter(Boolean).join(' · '))}</dd>` : ''}
       ${m.found && !m.full ? `<dt>Cast</dt><dd class="mut" id="morest">${more.state === 'error' ? esc(more.msg) : 'Loading cast and director...'}</dd>` : ''}
-      <dt>Size</dt><dd>${fmtSize(it.size)}</dd><dt>Video</dt><dd>${esc(it.quality || 'unknown')} ${esc(it.container)}</dd><dt>Audio</dt><dd>${it.audio.length ? esc(it.audio.join(', ')) : 'unknown'}</dd><dt>Audio language</dt><dd>${(it.alang || []).length ? it.alang.map(l => l === 'gb' ? 'English' : 'Croatian / Serbian / Bosnian').join(', ') + (it.alangOv ? ' <small class="keep">(set by hand)</small>' : '') : 'not tagged in the file'}</dd>
+      <dt>Size</dt><dd>${fmtSize(it.size)}</dd><dt>Video</dt><dd>${esc(it.quality || 'unknown')} ${esc(it.container)}</dd><dt>Audio</dt><dd>${it.audio.length ? esc(it.audio.join(', ')) : 'unknown'}</dd><dt>Audio language</dt><dd>${(it.alang || []).length ? it.alang.map(LANGS.name).join(', ') + (it.alangOv ? ' <small class="keep">(set by hand)</small>' : '') : 'not tagged in the file'}</dd>
       ${admin ? `<dt>${loc.kind === 'folder' ? 'Folder' : 'File'}</dt><dd>${esc(loc.path)}${loc.kind === 'folder' ? '' : loc.n > 1 ? ' (+' + (loc.n - 1) + ' more)' : ''}</dd>` : ''}</dl>
     <div class="acts"><button class="btn primary" data-do="play">&#9654; Play</button>${m.imdbId ? `<button class="btn" data-do="imdb">Open on IMDb</button>` : ''}</div>
-    ${admin ? `<div class="acts"><button class="btn" data-do="assist">Assist</button><button class="btn${it.alangOv === 'hr' ? ' primary' : ''}" data-alang="hr" title="Mark this title's audio as Croatian / Serbian / Bosnian (for files with no language tag)">Audio is Balkan</button><button class="btn${it.alangOv === 'gb' ? ' primary' : ''}" data-alang="gb" title="Mark this title's audio as English">Audio is English</button><button class="btn" data-do="subs" ${w ? '' : 'disabled'}>Find subtitles</button>
+    ${admin ? `<div class="acts"><button class="btn" data-do="assist">Assist</button><label class="inl" title="Only needed when the file's audio track has no language tag">Audio is <select data-alangsel><option value="">as tagged in the file</option>${LANGS.list.map(l => `<option value="${l.key}"${it.alangOv === l.key ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label><button class="btn" data-do="subs" ${w ? '' : 'disabled'}>Find subtitles</button>
       <button class="btn" data-do="rename" ${canRename && w ? '' : 'disabled'}>Rename</button><button class="btn" data-do="move" ${w ? '' : 'disabled'}>Move</button><button class="btn danger" data-do="delete" ${w ? '' : 'disabled'}>Delete</button></div>
       <p class="tip">${!w ? 'This server is read-only for this PC, so rename, move and delete are off.' : !canRename ? 'Rename needs the title to be a single file or to have its own folder.' : loc.kind === 'folder' ? 'Rename, move and delete act on the whole folder shown above, on the server.' : 'This title shares its folder with others, so rename, move and delete act only on its own file(s).'}</p>` : ''}
     </div></div>`);
@@ -617,8 +639,8 @@ function itemMenu(id) {
     let r; try { r = await api.subs.search(S.sid, id, rel); } catch (err) { M.set(`${head('Find subtitles')}<p class="warn">${esc(err.message)}</p><div class="acts"><button class="btn" data-do="back">Back</button></div>`); return; }
     subCur = { rel, r };
     const q = r.quota, can = q.state !== 'exhausted';
-    const group = (g, title, flagKey) => {
-      const have = it.type === 'movie' && it.subs.includes(flagKey) ? `<small class="keep"> already has ${title} subtitles</small>` : '';
+    const group = g => {
+      const title = esc(LANGS.name(g)), have = it.type === 'movie' && it.subs.includes(g) ? `<small class="keep"> already has ${title} subtitles</small>` : '';
       const rows = r.groups[g].map((c, i) => `<div class="cand${i === 0 ? ' best' : ''}"><div class="grow"><b>${esc(c.release || c.fileName || 'subtitle')}</b><br>
         ${i === 0 ? '<span class="tag good">BEST MATCH</span>' : ''}${c.hash ? '<span class="tag good">EXACT FILE</span>' : ''}${c.trusted ? '<span class="tag">TRUSTED</span>' : ''}${c.machine ? '<span class="tag bad">MACHINE TRANSLATED</span>' : ''}${c.hi ? '<span class="tag">HEARING IMPAIRED</span>' : ''}
         <small>${c.language.toUpperCase()} &middot; ${c.downloads} downloads${c.rating ? ' &middot; rating ' + c.rating : ''}${c.fps ? ' &middot; ' + c.fps + ' fps' : ''}</small></div>
@@ -627,7 +649,7 @@ function itemMenu(id) {
     };
     M.set(`${head('Subtitles: ' + r.name)}<p class="note">${qLine(q)}</p>
       <p class="note">${r.hash ? 'Matched by the exact file fingerprint where possible.' : 'Matched by ' + r.matchedBy + '.'} Each Download uses <b>1</b> of today's downloads and is saved next to the video.${can ? '' : ' <b class="bad">The daily limit is used up.</b>'}</p>
-      ${group('gb', 'English', 'gb')}${group('hr', 'Croatian', 'hr')}<div class="acts"><button class="btn" data-do="back">Back</button></div>`);
+      ${r.langs.map(group).join('')}<div class="acts"><button class="btn" data-do="back">Back</button></div>`);
   };
   // downloaded but the server would not take the file: say so plainly and keep the download safe
   const subsFailed = (d, g, i) => {
@@ -681,13 +703,15 @@ function itemMenu(id) {
     f.t.oninput = () => { b.disabled = f.t.value !== it.title; };
     f.onsubmit = e => { e.preventDefault(); if (f.t.value === it.title) run(() => api.item.del(S.sid, id, f.t.value), 'Deleted. Reading the library again...'); };
   };
+  M.dlg.addEventListener('change', e => {
+    const s = e.target.closest('[data-alangsel]'); if (!s) return;
+    api.audio.set(S.sid, id, s.value || null).then(r => { it.alang = r.alang; it.alangOv = r.alangOv; refreshView(); main(); }, err => toast(err.message, true));
+  });
   M.dlg.addEventListener('click', e => {
     const d = e.target.closest('[data-do]'), cd = e.target.closest('[data-cd]'), go_ = e.target.closest('[data-go]');
     if (cd) return moveView(cd.dataset.cd);
     const pl = e.target.closest('[data-play]'); if (pl) return startPlay(pl.dataset.play);
     const sf = e.target.closest('[data-subf]'); if (sf) return subsSearch(sf.dataset.subf);
-    const al = e.target.closest('[data-alang]');
-    if (al) { const l = al.dataset.alang, nv = it.alangOv === l ? null : l; return api.audio.set(S.sid, id, nv).then(r => { it.alang = r.alang; it.alangOv = r.alangOv; refreshView(); main(); }, err => toast(err.message, true)); }
     const sd = e.target.closest('[data-subdl],[data-subretry]'); if (sd) return subsDownload(sd.dataset.subdl || sd.dataset.subretry);
     const sa = e.target.closest('[data-subas]'); if (sa) { const k = sa.dataset.subas, cut = k.indexOf('|'); return api.subs.saveAs(k.slice(0, cut), k.slice(cut + 1)).then(p => p && toast('Saved to ' + p), err => toast(err.message, true)); }
     if (go_) return run(() => api.item.move(S.sid, id, go_.dataset.go), 'Moved. Reading the library again...');

@@ -97,18 +97,9 @@ function audio(s) {
   if (!hit) return [];
   return hit[1] !== 'Atmos' && /atmos/i.test(s) ? [hit[1], 'Atmos'] : [hit[1]];
 }
-const LANG_GB = /^(en|eng|english)$/;
-const LANG_HR = /^(hr|hrv|cro|croatian|hrvatski|sr|srp|scr|serbian|srpski|bs|bos|bosnian|bosanski|sh|hbs)$/;
-function langOf(...vals) {
-  for (const v of vals) {
-    if (!v) continue;
-    const w = String(v).toLowerCase().split(/[\s._\-\[\]()\/,]+/);
-    if (w.some(x => LANG_GB.test(x))) return 'gb';
-    if (w.some(x => LANG_HR.test(x))) return 'hr';
-  }
-  return '?';
-}
-const subLang = name => langOf(name.slice(name.lastIndexOf('/') + 1).replace(/\.[^.]+$/, ''));
+const LG = require('./renderer/langs.js');
+const langOf = (lang, title) => LG.ofTrack(lang, title);
+const subLang = name => LG.ofFileName(name.slice(name.lastIndexOf('/') + 1).replace(/\.[^.]+$/, ''));
 
 /* ---------- probe output (ffprobe / MediaInfo JSON) ---------- */
 const qFromDims = (w, h) => (w >= 3400 || h >= 2000) ? '4K' : (w >= 1800 || h >= 1000) ? '1080p' : (w >= 1200 || h >= 700) ? '720p' : 'SD';
@@ -167,8 +158,8 @@ function applyInfo(it, info) {
   if (!info || info.fail) return;
   if (info.quality) it.quality = info.quality;
   if (info.audio && info.audio.length) it.audio = info.audio;
-  it.subs = uniq([...(it.fileSubs || []), ...(info.subs || [])]);
-  it.alang = info.alang || [];
+  it.subs = uniq([...(it.fileSubs || []), ...(info.subs || []).map(LG.legacy)]);       // 'gb' was English before NNES knew other languages
+  it.alang = (info.alang || []).map(LG.legacy);
   it.probed = true;
 }
 

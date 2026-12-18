@@ -4,7 +4,7 @@
 const https = require('https'), http = require('http');
 
 const HOST_OK = /^[a-z0-9.-]+\.opensubtitles\.com$/i;        // the login reply names the host to use; never send the key anywhere else
-const LANGS = { en: 'gb', hr: 'hr', bs: 'hr' };               // API language code -> NNES flag group
+const LANGS = require('./renderer/langs.js').fromOs;               // API language code -> NNES language key
 
 class OsError extends Error { constructor(msg, code, extra) { super(msg); this.code = code; Object.assign(this, extra); } }
 

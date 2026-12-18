@@ -273,3 +273,8 @@ main{padding-top:0}.bar{margin-top:0}
 .toolbox .inl{flex-direction:row;gap:4px}
 
 .aud{display:inline-flex;align-items:center;gap:4px;font-size:12px;opacity:.9}.aud .flag{height:12px}
+
+.lbadge{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:14px;padding:0 3px;font:700 9px/1 system-ui,sans-serif;letter-spacing:.3px;border:1px solid currentColor;border-radius:2px;opacity:.85}
+.lp details{border:1px solid var(--edge);border-radius:6px;padding:8px 10px}.lp summary{cursor:pointer}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px 14px;margin-top:10px}
+.lopt{display:flex;flex-direction:row;align-items:center;gap:8px;cursor:pointer}.lopt input{width:auto;margin:0}

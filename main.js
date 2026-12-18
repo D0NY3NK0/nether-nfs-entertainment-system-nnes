@@ -165,13 +165,23 @@ H('servers:mount', 'admin', id => new Promise((res, rej) => {
   execFile('mount.exe', ['-o', 'anon', unc, s.drive + ':'], { timeout: 20000, windowsHide: true }, (e, out, err) =>
     e ? rej(new Error(String(err || out || e.message).trim() || 'Mount failed. Is "Client for NFS" enabled?')) : res(true));
 }));
-H('settings:get', 'admin', () => { const { osToken, osPassEnc, ...rest } = rd('settings.json', {}); return rest; });     // login secrets never go to the window
+const LG = require('./renderer/langs.js');
+// The person's languages: subtitles they want, and audio they understand without subtitles (older versions stored a single choice)
+const myLangs = () => {
+  const s = rd('settings.json', {}), ok = a => [...new Set(a.map(LG.legacy).filter(LG.known))];
+  return { subLangs: Array.isArray(s.subLangs) ? ok(s.subLangs) : ['en', 'hr'],
+    audioLangs: Array.isArray(s.audioLangs) ? ok(s.audioLangs) : ({ hr: ['hr'], gb: ['en'], both: ['en', 'hr'] }[s.understand] || []) };
+};
+H('settings:get', 'admin', () => { const { osToken, osPassEnc, understand, ...rest } = rd('settings.json', {}); return { ...rest, ...myLangs() }; });     // login secrets never go to the window     // login secrets never go to the window
 // a pasted key often carries quotes, spaces, a line break, an invisible character or the header name; none of those belong in it
 const cleanKey = k => String(k || '').replace(/["'`]/g, '').replace(/^\s*api-?key\s*[:=]/i, '').replace(/[\s\u200b-\u200f\u2060\ufeff]/g, '');
 H('settings:set', 'admin', s => {
   const old = rd('settings.json', {}), osUser = String(s.osUser || '').trim();
-  const next = { ...old, omdbKey: String(s.omdbKey || '').trim(), probeTool: String(s.probeTool || '').trim(), omdbLimit: parseInt(s.omdbLimit, 10) || 1000, playerPath: String(s.playerPath || '').trim(), playMode: s.playMode === 'drive' ? 'drive' : 'stream', understand: ['hr', 'gb', 'both'].includes(s.understand) ? s.understand : 'none',
+  const next = { ...old, omdbKey: String(s.omdbKey || '').trim(), probeTool: String(s.probeTool || '').trim(), omdbLimit: parseInt(s.omdbLimit, 10) || 1000, playerPath: String(s.playerPath || '').trim(), playMode: s.playMode === 'drive' ? 'drive' : 'stream',
     osKey: cleanKey(s.osKey), osUser, osLimit: parseInt(s.osLimit, 10) || '' };
+  const pick = v => [...new Set(String(v).split(',').map(LG.legacy).filter(LG.known))];
+  if (s.subLangs !== undefined) next.subLangs = pick(s.subLangs);                 // only when the form sent them: the sign-in and Test buttons save a partial form first
+  if (s.audioLangs !== undefined) { next.audioLangs = pick(s.audioLangs); delete next.understand; }
   if (osUser !== (old.osUser || '')) { delete next.osToken; delete next.osPassEnc; }       // a different account: forget the old login
   wr('settings.json', next); return true;
 });
@@ -435,18 +445,18 @@ H('lib:scan', 'user', async (id, force) => {
   enrichToken.set(id, token); probeToken.set(id, token);
   enrich(id, items, token);
   probeRun(s, items, token);
-  return { items: out, perms: permsOf.get(id) || null, quota: quota(), understand: rd('settings.json', {}).understand || 'none' };
+  return { items: out, perms: permsOf.get(id) || null, quota: quota(), ...myLangs() };
 });
 
 /* ---------- audio language: read from the file, or stated by hand ---------- */
-// audlang.json holds the language an admin says a title's audio is in ('hr' = Croatian/Serbian/Bosnian, 'gb' = English), for files whose audio track has no language tag.
+// audlang.json holds the language an admin says a title's audio is in (a key from langs.js), for files whose audio track has no language tag.
 const alangInfo = (sid, it) => {
-  const by = mem('audlang.json')[ovKey(sid, it.id)] || null;
+  const by = LG.legacy(mem('audlang.json')[ovKey(sid, it.id)] || null) || null;
   return { alang: [...new Set([...(it.alang || []), ...(by ? [by] : [])])], alangOv: by };
 };
 H('audio:set', 'admin', (sid, id, lang) => {
   const it = itemOf(sid, id), al = mem('audlang.json'), k = ovKey(sid, id);
-  if (lang === 'hr' || lang === 'gb') al[k] = lang; else delete al[k];
+  if (LG.known(lang)) al[k] = lang; else delete al[k];
   flush('audlang.json'); return alangInfo(sid, it);
 });
 
@@ -725,10 +735,11 @@ const subCache = new Map();           // "server|file" -> { at, data }: repeat s
 H('sub:search', 'admin', async (sid, id, rel) => {
   const s = getServer(sid), it = itemOf(sid, id);
   if (!it._files.vids.includes(rel)) throw new Error('That file does not belong to this title');
-  const key = sid + '|' + rel, hit = subCache.get(key);
+  const key = sid + '|' + rel + '|' + myLangs().subLangs.join(','), hit = subCache.get(key);
   if (hit && Date.now() - hit.at < 600000) return { ...hit.data, quota: subQuota() };
   const c = osClient(), name = baseOf(rel), m = metaOf(sid, it) || {}, imdb = m.found && m.imdbId ? String(m.imdbId).replace(/^tt0*/, '') : '';
-  const params = { languages: 'en,hr,bs', moviehash_match: 'include' };
+  const mine = myLangs().subLangs; if (!mine.length) throw new Error('Choose at least one subtitle language in Settings first.');
+  const params = { languages: mine.flatMap(k => LG.byKey[k].os).join(','), moviehash_match: 'include' };
   if (it.type === 'show') {
     const e = OS.epOf(name); if (!e) throw new Error('Could not read the season and episode from the file name');
     Object.assign(params, { type: 'episode', season_number: e.season, episode_number: e.episode });
@@ -740,9 +751,9 @@ H('sub:search', 'admin', async (sid, id, rel) => {
   let hash = null;
   try { const src = await openSource(s, rel); try { hash = await OS.movieHash(src); } finally { src.close(); } } catch { /* a search works without the file hash */ }
   if (hash) params.moviehash = hash;
-  const list = await c.search(params), groups = { gb: [], hr: [] };
-  for (const g of Object.keys(groups)) groups[g] = OS.rank(list.filter(x => x.group === g), name).slice(0, 6);
-  const data = { name, hash: !!hash, groups, matchedBy: imdb ? 'IMDb id' : 'title' };
+  const list = await c.search(params), groups = {};
+  for (const g of mine) groups[g] = OS.rank(list.filter(x => x.group === g), name).slice(0, 6);
+  const data = { name, hash: !!hash, groups, langs: mine, matchedBy: imdb ? 'IMDb id' : 'title' };
   subCache.set(key, { at: Date.now(), data });
   return { ...data, quota: subQuota() };
 });
@@ -752,7 +763,7 @@ const subDir = () => { const d = path.join(app.getPath('userData'), 'subs-cache'
 H('sub:download', 'admin', async (sid, id, rel, code, fileId) => {
   const s = getServer(sid), it = itemOf(sid, id);
   if (!it._files.vids.includes(rel)) throw new Error('That file does not belong to this title');
-  if (!['en', 'hr', 'bs'].includes(code)) throw new Error('Unknown subtitle language');
+  if (!LG.fromOs[code]) throw new Error('Unknown subtitle language');
   if (!/^\d{1,12}$/.test(String(fileId))) throw new Error('Bad subtitle id');
   needWrite(sid);
   const dir = dirOf(rel), name = `${baseOf(rel).replace(/\.[^.]+$/, '')}.${code}.srt`, target = (dir ? dir + '/' : '') + name;
@@ -779,7 +790,7 @@ H('sub:download', 'admin', async (sid, id, rel, code, fileId) => {
   }
   try { await withFs(s, f => f.writeFile(target, data)); }
   catch (e) { return { saved: null, saveError: e.message, fileId: key, name, quota: subQuota() }; }       // downloaded and kept, but not saved on the server
-  subCache.delete(sid + '|' + rel);
+  for (const k of [...subCache.keys()]) if (k.startsWith(sid + '|' + rel + '|')) subCache.delete(k);
   const h = mem('subhist.json'); h[key] = { sid, rel: target, at: Date.now() }; flush('subhist.json');
   return { saved: name, fromCache, quota: subQuota() };
 });
