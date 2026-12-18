@@ -75,7 +75,8 @@ H('users:del', 'admin', name => {
 /* ---------- servers & settings ---------- */
 // older versions had an SSH mode and server-side probing; both are gone, so such servers become direct NFS
 const norm = s => { const o = { mode: 'mount', probe: 'off', nfsUid: '', nfsGid: '', ...s }; if (o.mode === 'ssh') o.mode = 'nfs'; if (o.probe === 'server') o.probe = 'client'; return o; };
-const nfsP = s => ({ host: s.host, exportPath: s.exportPath, pmapPort: s.pmapPort, auth: { uid: +s.nfsUid || 0, gid: +s.nfsGid || 0 } });
+const ANON = 4294967294;
+const nfsP = s => ({ host: s.host, exportPath: s.exportPath, pmapPort: s.pmapPort, auth: { uid: s.nfsUid === '' || s.nfsUid == null ? ANON : +s.nfsUid || 0, gid: s.nfsGid === '' || s.nfsGid == null ? ANON : +s.nfsGid || 0 } });   // blank = Windows' own anonymous identity (-2), which is what a mapped NFS drive uses
 const servers = () => rd('servers.json', []).map(norm);
 const getServer = id => { const s = servers().find(x => x.id === id); if (!s) throw new Error('Unknown server'); return s; };
 const isLocalFs = s => s.mode === 'mount' || s.mode === 'smb';     // read through Windows (drive letter or \\\\host\\share path)

@@ -414,8 +414,8 @@ async function settingsView() {
     <label data-only="nfs">Mapped drive (used only if Play mode is "mapped drive")<input name="playRoot" value="${val('playRoot')}" placeholder="Z:  (the drive where this share is mounted)"></label>
     <label data-only="mount">Windows drive letter (empty = use network path)<input name="drive" value="${val('drive')}" maxlength="2" placeholder="Z"></label>
     <p class="note wide" data-only="mount">Windows already knows the server once a drive letter is mapped, so Host/IP and export path are only needed for a network path (no drive letter) and for the Mount button.</p>
-    <label data-only="nfs">Access as user ID (UID)<input name="nfsUid" value="${val('nfsUid')}" placeholder="0"></label>
-    <label data-only="nfs">Access as group ID (GID)<input name="nfsGid" value="${val('nfsGid')}" placeholder="0"></label>
+    <label data-only="nfs">Access as user ID (UID)<input name="nfsUid" value="${val('nfsUid')}" placeholder="blank = Windows anonymous (4294967294)"></label>
+    <label data-only="nfs">Access as group ID (GID)<input name="nfsGid" value="${val('nfsGid')}" placeholder="blank = Windows anonymous (4294967294)"></label>
     <p class="note wide" data-only="nfs">NFS has no passwords. The server decides by this PC's IP address (its export list) and by the user and group ID NNES claims. Leave both at 0 unless the folder is not readable by everyone; run <code>id username</code> on the server to find a user's IDs. Kerberos (sec=krb5) is not supported.</p>
     <label class="wide">Read codecs, audio and embedded subtitles<select name="probe">${opt('probe', 'client', 'Yes, with MediaInfo (reads only the start of each file)')}${opt('probe', 'off', 'No, guess from file names')}</select></label>
     <div class="acts wide"><button class="btn primary">Save server</button>${e ? '<button type="button" class="btn" data-act="cancel">Cancel</button>' : ''}</div></form></section>
