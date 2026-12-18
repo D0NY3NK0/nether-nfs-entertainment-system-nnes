@@ -3,7 +3,7 @@
 Windows desktop explorer for an NFS media library. Nether-themed, with login, roles (admin / user), multiple servers, filters, posters, IMDb and Rotten Tomatoes scores, real video/audio codecs, subtitle flags and genre colours.
 
 ## Build the .exe (Windows)
-Double-click `build.bat`. It needs Node.js and internet, and produces `dist\NNES-1.9.3.exe` (portable, with MediaInfo inside).
+Double-click `build.bat`. It needs Node.js and internet, and produces `dist\NNES-1.9.4.exe` (portable, with MediaInfo inside).
 
 ## Run from source
 ```
@@ -99,3 +99,5 @@ Admins: open a title and press **Find subtitles**. NNES searches OpenSubtitles.c
 - **Safety:** a subtitle is never overwritten; if the name exists NNES stops before spending a download. If saving fails after a counted download, the retry reuses the downloaded file instead of spending another.
 
 **Subtitle finder troubleshooting.** In Settings, **Test** runs a real (free) search with your API key and checks your account, so it fails exactly when a search would. It shows the stored key's length and first and last two characters so you can compare it with your consumer page. Pasted keys are cleaned of quotes, spaces and invisible characters. If OpenSubtitles rejects a request, NNES says which step it was and writes the server's reply to `opensubs.log` in the data folder (`%APPDATA%\NNES`); the API key is never written to it.
+
+**Saving subtitles on NFS.** Creating a file needs write permission in that movie's folder, which can differ from the library's top folder. NNES checks the folder before spending a download and says so if it cannot write there (fix: set the server's *Access as user ID / group ID* to the folder's owner, see `ls -ln` on the server). A downloaded subtitle is always kept in `subs-cache` on this PC: if saving to the server fails, trying again costs no download, and *Save to this PC...* puts the file anywhere you choose.

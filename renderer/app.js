@@ -622,13 +622,21 @@ function itemMenu(id) {
       <p class="note">${r.hash ? 'Matched by the exact file fingerprint where possible.' : 'Matched by ' + r.matchedBy + '.'} Each Download uses <b>1</b> of today's downloads and is saved next to the video.${can ? '' : ' <b class="bad">The daily limit is used up.</b>'}</p>
       ${group('gb', 'English', 'gb')}${group('hr', 'Croatian', 'hr')}<div class="acts"><button class="btn" data-do="back">Back</button></div>`);
   };
+  // downloaded but the server would not take the file: say so plainly and keep the download safe
+  const subsFailed = (d, g, i) => {
+    M.set(`${head('The subtitle was NOT saved on the server')}<p class="warn">${esc(d.saveError)}</p>
+      <p class="note">The subtitle was downloaded and is kept on this PC, so <b>trying again costs no download</b>. Downloads used today: ${d.quota.used} of ${d.quota.limit}.</p>
+      <div class="acts"><button class="btn primary" data-subretry="${g}:${i}">Try saving again</button><button class="btn" data-subas="${d.fileId}|${esc(d.name)}">Save to this PC...</button><button class="btn" data-do="back">Back</button></div>`);
+  };
   const subsDownload = async key => {
     const [g, i] = key.split(':'), c = subCur && subCur.r.groups[g][+i]; if (!c) return;
     M.dlg.querySelectorAll('[data-subdl]').forEach(b => { b.disabled = true; });
     try {
       const d = await api.subs.download(S.sid, id, subCur.rel, c.language, c.fileId);
-      if (!it.subs.includes(g)) it.subs.push(g);
-      toast('Saved ' + d.saved); refreshView(); subsSearch(subCur.rel);
+      if (d.saved) {
+        if (!it.subs.includes(g)) it.subs.push(g);
+        toast('Saved ' + d.saved); refreshView(); subsSearch(subCur.rel);
+      } else subsFailed(d, g, i);
     } catch (err) { toast(err.message, true); subsSearch(subCur.rel); }
   };
   const startPlay = async rel => {
@@ -671,7 +679,8 @@ function itemMenu(id) {
     if (cd) return moveView(cd.dataset.cd);
     const pl = e.target.closest('[data-play]'); if (pl) return startPlay(pl.dataset.play);
     const sf = e.target.closest('[data-subf]'); if (sf) return subsSearch(sf.dataset.subf);
-    const sd = e.target.closest('[data-subdl]'); if (sd) return subsDownload(sd.dataset.subdl);
+    const sd = e.target.closest('[data-subdl],[data-subretry]'); if (sd) return subsDownload(sd.dataset.subdl || sd.dataset.subretry);
+    const sa = e.target.closest('[data-subas]'); if (sa) { const k = sa.dataset.subas, cut = k.indexOf('|'); return api.subs.saveAs(k.slice(0, cut), k.slice(cut + 1)).then(p => p && toast('Saved to ' + p), err => toast(err.message, true)); }
     if (go_) return run(() => api.item.move(S.sid, id, go_.dataset.go), 'Moved. Reading the library again...');
     if (!d) return;
     ({ play: playView, subs: subsView, getvlc: () => api.play.getVlc().catch(err => toast(err.message, true)),

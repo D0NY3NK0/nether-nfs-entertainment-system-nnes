@@ -40,7 +40,7 @@ contextBridge.exposeInMainWorld('api', {
     imdb: id => call('meta:imdb', id),
     quota: () => call('meta:quota')
   },
-  subs: { status: () => call('sub:status'), login: (u, pw, rem) => call('sub:login', u, pw, !!rem), logout: () => call('sub:logout'), test: () => call('sub:test'), search: (sid, id, rel) => call('sub:search', sid, id, rel), download: (sid, id, rel, code, fid) => call('sub:download', sid, id, rel, code, fid) },
+  subs: { status: () => call('sub:status'), login: (u, pw, rem) => call('sub:login', u, pw, !!rem), logout: () => call('sub:logout'), test: () => call('sub:test'), saveAs: (fid, name) => call('sub:saveas', fid, name), search: (sid, id, rel) => call('sub:search', sid, id, rel), download: (sid, id, rel, code, fid) => call('sub:download', sid, id, rel, code, fid) },
   disk: { get: id => call('disk:get', id) },
   exportLib: (kind, text) => call('export:save', kind, text),
   play: {

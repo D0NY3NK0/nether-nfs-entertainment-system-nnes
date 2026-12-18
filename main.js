@@ -456,6 +456,7 @@ async function withFs(s, fn) {
         removeFile: async rel => { const [d, n] = parentOf(rel); await c.remove(await dirFh(d), n); },
         removeTree: async rel => { const [d, n] = parentOf(rel); await c.rmTree(await dirFh(d), n); },
         writeFile: async (rel, buf) => { const [d, n] = parentOf(rel); await c.createFile(await dirFh(d), n, buf); },
+        canWrite: async rel => (await c.access(await dirFh(rel))).write,
         exists: async rel => { const [d, n] = parentOf(rel); try { await c.lookup(await dirFh(d), n); return true; } catch (e) { if (e.nfs === 2) return false; throw e; } },
         dirs: async rel => (await c.list(await dirFh(rel))).filter(e => e.attrs && e.attrs.type === 2).map(e => e.name).sort((a, b) => a.localeCompare(b))
       });
@@ -467,6 +468,7 @@ async function withFs(s, fn) {
     removeFile: rel => fs.promises.unlink(at(rel)),
     removeTree: rel => fs.promises.rm(at(rel), { recursive: true }),
     writeFile: (rel, buf) => fs.promises.writeFile(at(rel), buf, { flag: 'wx' }),
+    canWrite: rel => fs.promises.access(at(rel), fs.constants.W_OK).then(() => true, () => false),
     exists: rel => fs.promises.access(at(rel)).then(() => true, () => false),
     dirs: async rel => (await fs.promises.readdir(at(rel), { withFileTypes: true })).filter(e => e.isDirectory()).map(e => e.name).sort((a, b) => a.localeCompare(b))
   });
@@ -730,7 +732,8 @@ H('sub:search', 'admin', async (sid, id, rel) => {
   return { ...data, quota: subQuota() };
 });
 
-const subBuf = new Map();             // fileId -> { at, data }: if saving fails after a counted download, the retry does not spend another
+const subDir = () => { const d = path.join(app.getPath('userData'), 'subs-cache'); fs.mkdirSync(d, { recursive: true }); return d; };
+// A downloaded subtitle is kept on this PC (subs-cache), so a failed save to the server never wastes the download: retrying reads it from here.
 H('sub:download', 'admin', async (sid, id, rel, code, fileId) => {
   const s = getServer(sid), it = itemOf(sid, id);
   if (!it._files.vids.includes(rel)) throw new Error('That file does not belong to this title');
@@ -739,9 +742,11 @@ H('sub:download', 'admin', async (sid, id, rel, code, fileId) => {
   needWrite(sid);
   const dir = dirOf(rel), name = `${baseOf(rel).replace(/\.[^.]+$/, '')}.${code}.srt`, target = (dir ? dir + '/' : '') + name;
   if (await withFs(s, f => f.exists(target))) throw new Error(`${name} already exists next to the video. Delete it first if you want a different one.`);
-  const key = String(fileId);
-  for (const [k, v] of subBuf) if (Date.now() - v.at > 600000) subBuf.delete(k);
-  let data = (subBuf.get(key) || {}).data;
+  // the library's top folder may be writable while this movie's folder is not: find out BEFORE spending a download
+  if (!(await withFs(s, f => f.canWrite(dir)))) throw new Error(`NNES may not write in the folder "${dir || '/'}" on the server, so nothing was downloaded. NFS decides by the user ID NNES claims: in Settings, set "Access as user ID (UID)" and group ID of the server to the owner of that folder (on the server: ls -ln), or change the folder's permissions.`);
+  const key = String(fileId), cacheFile = path.join(subDir(), key + '.srt');
+  let data = null, fromCache = false;
+  try { data = fs.readFileSync(cacheFile); fromCache = true; } catch { /* not downloaded yet */ }
   if (!data) {
     const q = subQuota();
     if (q.state === 'exhausted') throw new Error(`Download limit reached (${q.used}/${q.limit} today).` + (q.resetAt ? ' It resets at ' + new Date(q.resetAt).toLocaleTimeString() + '.' : ' It resets in 24 hours.'));
@@ -755,12 +760,21 @@ H('sub:download', 'admin', async (sid, id, rel, code, fileId) => {
     }
     st.used++; noteQuota(st, r);
     data = Buffer.from('\ufeff' + OS.decodeSub(r.data), 'utf8');              // BOM so Windows players read the accents right
-    subBuf.set(key, { at: Date.now(), data });
+    try { fs.writeFileSync(cacheFile, data); } catch { /* the copy on this PC is a safety net only */ }
   }
-  await withFs(s, f => f.writeFile(target, data));
-  subBuf.delete(key); subCache.delete(sid + '|' + rel);
+  try { await withFs(s, f => f.writeFile(target, data)); }
+  catch (e) { return { saved: null, saveError: e.message, fileId: key, name, quota: subQuota() }; }       // downloaded and kept, but not saved on the server
+  subCache.delete(sid + '|' + rel);
   const h = mem('subhist.json'); h[key] = { sid, rel: target, at: Date.now() }; flush('subhist.json');
-  return { saved: name, quota: subQuota() };
+  return { saved: name, fromCache, quota: subQuota() };
+});
+// Fallback when the server cannot be written to: put the already downloaded subtitle anywhere on this PC
+H('sub:saveas', 'admin', async (fileId, name) => {
+  if (!/^\d{1,12}$/.test(String(fileId))) throw new Error('Bad subtitle id');
+  let data; try { data = fs.readFileSync(path.join(subDir(), String(fileId) + '.srt')); } catch { throw new Error('That subtitle is no longer kept on this PC'); }
+  const r = await dialog.showSaveDialog({ title: 'Save subtitle', defaultPath: String(name || 'subtitle.srt').replace(/[\\/:*?"<>|]/g, '_'), filters: [{ name: 'Subtitles', extensions: ['srt'] }] });
+  if (r.canceled || !r.filePath) return null;
+  fs.writeFileSync(r.filePath, data); return r.filePath;
 });
 
 /* ---------- window ---------- */
