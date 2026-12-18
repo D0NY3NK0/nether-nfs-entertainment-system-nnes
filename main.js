@@ -1,0 +1,644 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, shell, dialog, clipboard } = require('electron');
+const path = require('path'), fs = require('fs'), crypto = require('crypto');
+const { execFile } = require('child_process');
+const os = require('os');
+const sc = require('./scanner'), nfsc = require('./nfs'), media = require('./media'), tools = require('./tools');
+const omdbMod = require('./omdb');
+let omdbm;   // created below, once the request counter exists
+
+let win, session = null;
+const scans = new Map();        // serverId -> items (in-memory scan result)
+const enrichToken = new Map();  // serverId -> token; a newer scan cancels older background work
+const probeToken = new Map();
+const nfsFhs = new Map();       // serverId -> Map(relative path -> NFS file handle) from the last scan
+
+/* ---------- storage (shared in-memory copies so background jobs never clobber each other) ---------- */
+const file = f => path.join(app.getPath('userData'), f);
+const rd = (f, d) => { try { return JSON.parse(fs.readFileSync(file(f), 'utf8')); } catch { return d; } };
+const wr = (f, v) => fs.writeFileSync(file(f), JSON.stringify(v, null, 2));
+const memo = {};
+const mem = f => (memo[f] = memo[f] || rd(f, {}));
+const flush = f => wr(f, mem(f));
+const resetMem = f => { memo[f] = {}; flush(f); };
+const send = (ch, d) => { if (win && !win.isDestroyed()) win.webContents.send(ch, d); };
+
+/* ---------- auth ---------- */
+const hashPw = (pw, salt) => crypto.scryptSync(pw, salt, 64);
+const mkUser = (name, pw, role) => {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return { name, role, salt, hash: hashPw(pw, salt).toString('hex') };
+};
+
+/* H(channel, level, fn): level = null (public) | 'user' (logged in) | 'admin'. Enforced here, not in the UI. */
+function H(ch, level, fn) {
+  ipcMain.handle(ch, async (_e, ...a) => {
+    try {
+      if (level && !session) throw new Error('Not logged in');
+      if (level === 'admin' && session.role !== 'admin') throw new Error('Admin only');
+      return { ok: true, data: await fn(...a) };
+    } catch (e) { return { ok: false, error: e.message }; }
+  });
+}
+
+H('auth:status', null, () => ({ hasUsers: rd('users.json', []).length > 0, me: session }));
+H('auth:setup', null, (name, pw) => {
+  if (rd('users.json', []).length) throw new Error('Setup already done');
+  if (!/^[\w.-]{2,32}$/.test(name || '')) throw new Error('Username: 2-32 letters, digits, . _ -');
+  if ((pw || '').length < 6) throw new Error('Password needs at least 6 characters');
+  wr('users.json', [mkUser(name, pw, 'admin')]);
+  return (session = { name, role: 'admin' });
+});
+H('auth:login', null, (name, pw) => {
+  const u = rd('users.json', []).find(x => x.name.toLowerCase() === String(name).toLowerCase());
+  const salt = u ? u.salt : 'x'.repeat(32);
+  const h = hashPw(String(pw), salt);
+  if (!u || !crypto.timingSafeEqual(h, Buffer.from(u.hash, 'hex'))) throw new Error('Wrong username or password');
+  return (session = { name: u.name, role: u.role });
+});
+H('auth:logout', null, () => { session = null; return true; });
+
+H('users:list', 'admin', () => rd('users.json', []).map(u => ({ name: u.name, role: u.role })));
+H('users:add', 'admin', (name, pw, role) => {
+  const us = rd('users.json', []);
+  if (!/^[\w.-]{2,32}$/.test(name || '')) throw new Error('Username: 2-32 letters, digits, . _ -');
+  if ((pw || '').length < 6) throw new Error('Password needs at least 6 characters');
+  if (!['admin', 'user'].includes(role)) throw new Error('Bad role');
+  if (us.some(u => u.name.toLowerCase() === name.toLowerCase())) throw new Error('User already exists');
+  us.push(mkUser(name, pw, role)); wr('users.json', us); return true;
+});
+H('users:del', 'admin', name => {
+  if (name === session.name) throw new Error('You cannot delete yourself');
+  wr('users.json', rd('users.json', []).filter(u => u.name !== name)); return true;
+});
+
+/* ---------- servers & settings ---------- */
+// older versions had an SSH mode and server-side probing; both are gone, so such servers become direct NFS
+const norm = s => { const o = { mode: 'mount', probe: 'off', nfsUid: '', nfsGid: '', ...s }; if (o.mode === 'ssh') o.mode = 'nfs'; if (o.probe === 'server') o.probe = 'client'; return o; };
+const nfsP = s => ({ host: s.host, exportPath: s.exportPath, pmapPort: s.pmapPort, auth: { uid: +s.nfsUid || 0, gid: +s.nfsGid || 0 } });
+const servers = () => rd('servers.json', []).map(norm);
+const getServer = id => { const s = servers().find(x => x.id === id); if (!s) throw new Error('Unknown server'); return s; };
+const isLocalFs = s => s.mode === 'mount' || s.mode === 'smb';     // read through Windows (drive letter or \\\\host\\share path)
+const uncOf = s => s.mode === 'smb' ? '\\\\' + s.host + '\\' + s.share : '\\\\' + s.host + String(s.exportPath || '').replace(/\//g, '\\');
+const rootOf = s => {   // mount / SMB mode: drive letter, or a UNC path when no drive is mapped
+  const base = s.drive ? s.drive.toUpperCase() + ':\\' : uncOf(s);
+  return s.subdir ? path.join(base, s.subdir) : base;
+};
+
+H('servers:list', 'user', () => servers().map(s => session.role === 'admin' ? s : { id: s.id, name: s.name }));
+H('servers:save', 'admin', s => {
+  const clean = {
+    id: s.id || crypto.randomBytes(6).toString('hex'),
+    name: String(s.name || '').trim().slice(0, 40),
+    mode: s.mode === 'mount' ? 'mount' : s.mode === 'smb' ? 'smb' : 'nfs',
+    share: String(s.share || '').trim().replace(/^[\\/]+|[\\/]+$/g, ''),
+    smbUser: String(s.smbUser || '').trim(),
+    host: String(s.host || '').trim(),
+    exportPath: String(s.exportPath || '').trim(),
+    drive: String(s.drive || '').replace(/[^a-z]/gi, '').slice(0, 1).toUpperCase(),
+    subdir: String(s.subdir || '').trim(),
+    nfsUid: String(s.nfsUid || '').replace(/\D/g, '').slice(0, 10),
+    nfsGid: String(s.nfsGid || '').replace(/\D/g, '').slice(0, 10),
+    probe: s.probe === 'off' ? 'off' : 'client',
+    playRoot: String(s.playRoot || '').trim().replace(/^([a-z])$/i, '$1:\\')
+  };
+  if (!clean.name) throw new Error('Name is required');
+  if ((clean.mode === 'nfs' || clean.mode === 'smb') && !clean.host) throw new Error('Host or IP is required');
+  if (clean.mode === 'smb') {
+    if (!clean.share) throw new Error('Share name is required, for example Entertainment');
+    if (/[\\/:*?"<>|]/.test(clean.share)) throw new Error('Share name is just the name of the share, without slashes (put folders in Sub-folder)');
+    if (clean.smbUser && !/^[\w.@ \\-]{1,64}$/.test(clean.smbUser)) throw new Error('User name has characters Windows does not accept');
+  }
+  if (clean.host && !/^[\w.-]+$/.test(clean.host)) throw new Error('Host must be an IP address or hostname');
+  if (clean.mode === 'mount' && !clean.drive && !clean.host) throw new Error('Without a drive letter the network path needs the host or IP');
+  if (clean.exportPath && !clean.exportPath.startsWith('/')) throw new Error('Export path must start with /');
+  if (clean.mode === 'nfs' && !clean.exportPath) throw new Error('Direct NFS needs the export path, for example /mnt/entertainment');
+  if (clean.mode === 'mount' && !clean.drive && !clean.exportPath) throw new Error('Give a drive letter or an export path');
+  const all = servers(), i = all.findIndex(x => x.id === clean.id);
+  i < 0 ? all.push(clean) : (all[i] = clean);
+  wr('servers.json', all); scans.delete(clean.id); return clean;
+});
+H('servers:del', 'admin', id => { wr('servers.json', servers().filter(s => s.id !== id)); scans.delete(id); return true; });
+
+H('servers:status', 'user', async id => {
+  const s = getServer(id);
+  if (s.mode === 'nfs') {
+    const p = nfsP(s);
+    try {
+      const fh = await nfsc.mountRoot(p), c = await nfsc.openNfs(p);
+      try {
+        const sub = await nfsc.descend(c, fh, s.subdir), page = await c.readdirplus(sub, 0n, Buffer.alloc(8));
+        const perms = await getPerms(c, sub);
+        return { online: true, perms, detail: `Direct NFS works. ${s.exportPath}${s.subdir ? '/' + s.subdir : ''} has ${page.entries.filter(e => e.name !== '.' && e.name !== '..').length}${page.eof ? '' : '+'} items. ${permText(perms)}` };
+      } finally { c.close(); }
+    } catch (e) {
+      let hint = '';
+      try { const ex = await nfsc.listExports(p); hint = ' Server exports: ' + (ex.map(x => x.dir).join(', ') || 'none') + '.'; } catch { /* portmapper/mountd not reachable */ }
+      return { online: false, detail: e.message + hint };
+    }
+  }
+  const root = rootOf(s);
+  try { await fs.promises.access(root); const perms = await localPerms(root); return { online: true, perms, detail: 'Reachable: ' + root + '. ' + permText(perms) }; } catch { return { online: false, detail: 'Not reachable: ' + root + (s.mode === 'smb' ? '. Press Connect to sign in, and check that the host and share name are right.' : '') }; }
+});
+// SMB: sign in to the share with Windows' own client (net use). The password goes straight to Windows and is never stored by NNES;
+// Windows remembers the connection itself. Leave the user empty for a share that needs no login.
+H('servers:connect', 'admin', (id, user, password) => new Promise((res, rej) => {
+  const s = getServer(id);
+  if (s.mode !== 'smb') return rej(new Error('Connect is for SMB servers'));
+  if (process.platform !== 'win32') return rej(new Error('Connecting to SMB shares needs Windows'));
+  user = String(user || '').trim(); password = String(password || '');
+  if (user && !/^[\w.@ \\-]{1,64}$/.test(user)) return rej(new Error('User name has characters Windows does not accept'));
+  if (password.length > 127 || /[\r\n\0]/.test(password)) return rej(new Error('Password is not valid'));
+  if (user && !password) return rej(new Error('Enter the password for ' + user));
+  const unc = uncOf(s), args = ['use', unc, ...(user ? [password, '/user:' + user] : []), '/persistent:yes'];
+  execFile('net', args, { timeout: 20000, windowsHide: true }, (e, out, err) => {
+    if (e) return rej(new Error((String(err || out || e.message).trim().split(/\r?\n/).filter(Boolean).slice(0, 2).join(' ') || 'Could not connect') + (/1219|multiple connections/i.test(String(err || out)) ? ' (Windows already has a connection to this server with other credentials. Run: net use ' + unc + ' /delete)' : '')));
+    if (user !== s.smbUser) { const all = servers(), i = all.findIndex(x => x.id === id); if (i >= 0) { all[i].smbUser = user; wr('servers.json', all); } }
+    res(true);
+  });
+}));
+H('servers:mount', 'admin', id => new Promise((res, rej) => {
+  const s = getServer(id);
+  if (s.mode !== 'mount' || !s.drive || !s.exportPath) return rej(new Error('Mounting needs mount mode, a drive letter and an export path'));
+  const unc = '\\\\' + s.host + s.exportPath.replace(/\//g, '\\');
+  execFile('mount.exe', ['-o', 'anon', unc, s.drive + ':'], { timeout: 20000, windowsHide: true }, (e, out, err) =>
+    e ? rej(new Error(String(err || out || e.message).trim() || 'Mount failed. Is "Client for NFS" enabled?')) : res(true));
+}));
+H('settings:get', 'admin', () => rd('settings.json', {}));
+H('settings:set', 'admin', s => {
+  wr('settings.json', { omdbKey: String(s.omdbKey || '').trim(), probeTool: String(s.probeTool || '').trim(), omdbLimit: parseInt(s.omdbLimit, 10) || 1000, playerPath: String(s.playerPath || '').trim(), playMode: s.playMode === 'drive' ? 'drive' : 'stream' }); return true;
+});
+H('settings:clearCache', 'admin', () => { resetMem('cache.json'); return true; });
+H('settings:clearProbe', 'admin', () => { resetMem('probe.json'); return true; });
+
+/* ---------- what this PC may do on the share ---------- */
+const MODE = m => [0o400, 0o200, 0o100, 0o40, 0o20, 0o10, 0o4, 0o2, 0o1].map((b, i) => (m & b ? 'rwx'[i % 3] : '-')).join('');
+async function getPerms(c, fh) {
+  const a = await c.access(fh);
+  return { how: 'nfs', read: a.read, write: a.write, delete: a.delete, mode: a.attrs ? MODE(a.attrs.mode) : null, uid: a.attrs ? a.attrs.uid : null, gid: a.attrs ? a.attrs.gid : null };
+}
+async function localPerms(root) {
+  const can = async m => { try { await fs.promises.access(root, m); return true; } catch { return false; } };
+  const w = await can(fs.constants.W_OK);
+  return { how: 'mount', read: await can(fs.constants.R_OK), write: w, delete: w };
+}
+const permText = p => `Access for this PC: ${[p.read && 'read', p.write && 'write', p.delete && 'delete'].filter(Boolean).join(', ') || 'none'}` +
+  (p.mode ? ` (folder ${p.mode}, owner ${p.uid}:${p.gid})` : '') + (p.read && !p.write ? '. Read-only here: rename, move and delete are off.' : '.');
+const permsOf = new Map();
+const scanJobs = new Map();     // serverId -> { stop }
+
+/* ---------- scanning ---------- */
+async function scanServer(s, job) {
+  let entries;
+  const cancel = () => job.stop;
+  if (s.mode === 'nfs') {
+    const p = nfsP(s), root = await nfsc.mountRoot(p), c = await nfsc.openNfs(p);
+    try {
+      const start = await nfsc.descend(c, root, s.subdir);
+      try { permsOf.set(s.id, await getPerms(c, start)); } catch { permsOf.delete(s.id); }
+      const r = await nfsc.listLibrary(p, c, start, 8, cancel);
+      entries = r.entries; nfsFhs.set(s.id, r.fhs);
+    } finally { c.close(); }
+  } else {
+    const root = rootOf(s);
+    try { await fs.promises.access(root); } catch { throw new Error('Cannot reach ' + root + '. Mount the share first (Settings > Servers), or switch this server to direct NFS.'); }
+    permsOf.set(s.id, await localPerms(root));
+    entries = await sc.listLocal(root, 8, cancel);
+  }
+  const items = sc.buildLibrary(entries), pc = mem('probe.json');
+  for (const it of items) {
+    const c = pc[s.id + '|' + it._probe.sig];
+    if (c) c.fail ? (it.probeFail = true) : sc.applyInfo(it, c);
+  }
+  return items;
+}
+
+/* ---------- real codec reading (ffprobe / MediaInfo), cached per file ---------- */
+/* Where MediaInfo/ffprobe comes from, in order: path set in Settings, copy shipped with the app, copy downloaded by the app, PATH. */
+const userTool = () => path.join(app.getPath('userData'), 'tools', 'mediainfo');
+const bundledCandidates = () => [path.join(process.resourcesPath || '', 'mediainfo', 'MediaInfo.exe'), path.join(__dirname, 'vendor', 'mediainfo', 'MediaInfo.exe'), path.join(userTool(), 'MediaInfo.exe')];
+async function findTool() {
+  const set = rd('settings.json', {}).probeTool;
+  if (set) return fs.existsSync(set) ? { path: set, kind: 'custom' } : { error: 'Probe tool not found: ' + set };
+  const b = bundledCandidates().find(p => fs.existsSync(p));
+  if (b) return { path: b, kind: 'bundled' };
+  for (const c of ['mediainfo', 'ffprobe']) {
+    const found = await new Promise(res => execFile(c, c === 'ffprobe' ? ['-version'] : ['--Version'], { timeout: 5000, windowsHide: true }, e => res(!(e && e.code === 'ENOENT'))));
+    if (found) return { path: c, kind: 'path' };
+  }
+  return { error: 'No MediaInfo or ffprobe found. Open Settings and press "Download MediaInfo".' };
+}
+async function resolveTool() { const t = await findTool(); if (t.error) throw new Error(t.error); return t.path; }
+H('tools:status', 'admin', async () => { const t = await findTool(); return t.error ? { error: t.error } : { path: t.path, kind: t.kind }; });
+H('tools:download', 'admin', async () => { const p = await tools.installMediaInfo(userTool()); return { path: p, kind: 'bundled' }; });
+const toolName = p => (/mediainfo/i.test(path.basename(p)) ? 'mediainfo' : 'ffprobe');
+const probeLocal = (tool, full) => new Promise(res => {
+  const t = toolName(tool);
+  const args = t === 'mediainfo' ? ['--Output=JSON', full]
+    : ['-v', 'quiet', '-print_format', 'json', '-show_entries', 'stream=codec_type,codec_name,profile,width,height:stream_tags=language,title', full];
+  execFile(tool, args, { timeout: 60000, maxBuffer: 1 << 25, windowsHide: true }, (e, out) => res(e ? null : sc.parseProbe(t, out)));
+});
+
+async function probeRun(s, items, token) {
+  if (s.probe === 'off') return;
+  const pending = items.filter(i => !i.probed && !i.probeFail);
+  if (!pending.length) return;
+  const pc = mem('probe.json'), total = pending.length;
+  let done = 0;
+  const live = () => probeToken.get(s.id) === token;
+  const prog = () => { if (live()) send('probe-progress', { sid: s.id, done, total }); };
+  const apply = (it, info) => {
+    pc[s.id + '|' + it._probe.sig] = info || { fail: 1 };
+    if (info) sc.applyInfo(it, info); else it.probeFail = true;
+    done++;
+    send('probe', { sid: s.id, id: it.id, info: info ? { quality: it.quality, audio: it.audio, subs: it.subs } : null });
+  };
+  prog();
+  try {
+    if (s.mode === 'nfs') {
+      // Direct NFS: read only the start of each file (or the MP4 header block) and let ffprobe/MediaInfo parse that.
+      const tool = await resolveTool(), fhs = nfsFhs.get(s.id) || new Map(), c = await nfsc.openNfs(nfsP(s));
+      try {
+        let idx = 0;
+        const worker = async () => {
+          while (idx < pending.length && live()) {
+            const it = pending[idx++], fh = fhs.get(it._probe.rel);
+            if (!fh) { done++; continue; }
+            const ext = it.container.toLowerCase();
+            const src = { size: it._probe.size, read: (o, l) => c.readRange(fh, o, l) };
+            let info = null;
+            try { info = await media.withTempFile(await media.buildProbeBuffer(src, ext), ext, f => probeLocal(tool, f)); }
+            catch (e) { if (e.fatal) throw e; }
+            apply(it, info);
+            if (done % 10 === 0) { prog(); flush('probe.json'); }
+          }
+        };
+        await Promise.all([worker(), worker(), worker()]);
+      } finally { c.close(); }
+    } else {
+      const tool = await resolveTool(), root = rootOf(s);
+      let idx = 0;
+      const worker = async () => {
+        while (idx < pending.length && live()) {
+          const it = pending[idx++];
+          apply(it, await probeLocal(tool, path.join(root, ...it._probe.rel.split('/'))));
+          if (done % 10 === 0) { prog(); flush('probe.json'); }
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+    }
+  } catch (e) { send('probe-error', e.message); }
+  flush('probe.json'); if (live()) prog();
+}
+
+/* ---------- OMDb metadata (IMDb score, Rotten Tomatoes, poster, genres) ---------- */
+/* Every request is counted per UTC day (OMDb resets at 00:00 UTC). Automatic loading pauses while RESERVE requests are left,
+   so Assist always keeps working; a refusal from OMDb itself marks the day as used up. */
+const RESERVE = 25, QUOTA_RE = /limit|invalid api/i;
+const dayKey = () => new Date().toISOString().slice(0, 10);
+const limitOf = () => Math.max(50, parseInt(rd('settings.json', {}).omdbLimit, 10) || 1000);
+function usage() { const u = mem('usage.json'); if (u.day !== dayKey()) { u.day = dayKey(); u.count = 0; u.blocked = false; } return u; }
+function quota(state) {
+  const u = usage(), limit = limitOf(), left = Math.max(0, limit - u.count);
+  const st = u.blocked || left <= 0 ? 'exhausted' : left <= RESERVE ? 'paused' : 'ok';
+  return { used: Math.min(u.count, limit), limit, left, state: state || st };
+}
+omdbm = omdbMod.make(async url => {
+  const u = usage(); u.count++;
+  const r = await omdbMod.defaultGet(url);
+  if (r && r.Response === 'False' && QUOTA_RE.test(r.Error || '')) { u.blocked = true; u.count = Math.max(u.count, limitOf()); }
+  if (u.count % 5 === 0) flush('usage.json');
+  send('meta-quota', quota());
+  return r;
+});
+const needQuota = () => { const q = quota(); if (q.state === 'exhausted') throw new Error(`OMDb daily limit reached (${q.used}/${q.limit}). It resets at 00:00 UTC.`); };
+H('meta:quota', 'user', () => quota());
+// Free space of the filesystem behind the library folder: NFS FSSTAT, or statfs on the mapped drive
+H('disk:get', 'user', async id => {
+  const s = getServer(id);
+  if (s.mode === 'nfs') {
+    const p = nfsP(s), root = await nfsc.mountRoot(p), c = await nfsc.openNfs(p);
+    try { const d = await c.fsstat(await nfsc.descend(c, root, s.subdir)); return d.total ? d : null; } finally { c.close(); }
+  }
+  if (!fs.promises.statfs) return null;
+  const st = await fs.promises.statfs(rootOf(s));
+  return { total: st.blocks * st.bsize, free: st.bfree * st.bsize, avail: st.bavail * st.bsize };
+});
+// Export: the renderer builds the text from what the person sees; the person picks where it is saved
+H('export:save', 'user', async (kind, text) => {
+  if (kind !== 'csv' && kind !== 'html') throw new Error('Unknown export type');
+  if (typeof text !== 'string' || text.length > 30e6) throw new Error('Nothing to export');
+  const r = await dialog.showSaveDialog({ title: 'Export library', defaultPath: 'NNES-library.' + kind, filters: [{ name: kind.toUpperCase(), extensions: [kind] }] });
+  if (r.canceled || !r.filePath) return null;
+  fs.writeFileSync(r.filePath, kind === 'csv' ? '\ufeff' + text : text, 'utf8');       // BOM so Excel reads accents correctly
+  return r.filePath;
+});
+const cacheKey = it => `${it.type}|${it.title.toLowerCase()}|${it.year || ''}`;
+const ovKey = (sid, id) => sid + '|' + id;
+const metaOf = (sid, it) => mem('overrides.json')[ovKey(sid, it.id)] || mem('cache.json')[cacheKey(it)] || null;
+const omdbKey = () => { const k = rd('settings.json', {}).omdbKey; if (!k) throw new Error('Add your OMDb API key in Settings first.'); return k; };
+
+async function enrich(sid, items, token) {
+  const key = rd('settings.json', {}).omdbKey;
+  if (!key) return;
+  const cache = mem('cache.json'), ov = mem('overrides.json');
+  const pending = items.filter(it => !ov[ovKey(sid, it.id)] && !cache[cacheKey(it)]);
+  let n = 0;
+  const live = () => enrichToken.get(sid) === token;
+  const prog = () => { if (live()) send('meta-progress', { sid, done: n, total: pending.length }); };
+  const pause = (state) => { if (live()) { send('meta-progress', { sid, done: 0, total: 0, paused: true }); send('meta-quota', { ...quota(state), waiting: pending.length - n }); } };
+  if (!pending.length) return;
+  if (quota().state !== 'ok') return pause();
+  prog();
+  try {
+    for (const it of pending) {
+      if (!live()) return;
+      if (quota().state !== 'ok') { flush('cache.json'); return pause(); }
+      const k = cacheKey(it);
+      if (!cache[k]) { cache[k] = await omdbm.lookup(key, it); }
+      send('meta', { sid, id: it.id, meta: cache[k] });
+      n++; prog();
+      if (n % 10 === 0) flush('cache.json');
+    }
+  } catch (e) {
+    flush('cache.json'); flush('usage.json');
+    if (QUOTA_RE.test(e.message)) { const u = usage(); u.blocked = true; return pause('exhausted'); }   // not an error: wait for tomorrow
+    send('meta-progress', { sid, done: 0, total: 0, paused: true }); send('meta-error', e.message); return;
+  }
+  flush('cache.json'); flush('usage.json'); prog();
+}
+
+// Assist: manual search and choice (admin only). Choices are stored per library item and survive rescans.
+H('meta:search', 'admin', args => { needQuota(); return omdbm.search(omdbKey(), args || {}); });
+H('meta:assign', 'admin', async (sid, itemId, imdbId) => {
+  needQuota();
+  const meta = { ...(await omdbm.details(omdbKey(), imdbId)), manual: true };
+  mem('overrides.json')[ovKey(sid, itemId)] = meta; flush('overrides.json');
+  return meta;
+});
+// Cast, director, plot: fetched once per title when its menu is opened (1 OMDb request), then kept in the cache.
+const moreBusy = new Map();
+H('meta:more', 'user', async (sid, itemId) => {
+  const it = (scans.get(sid) || []).find(i => i.id === itemId);
+  if (!it) throw new Error('Title not found. Rescan and try again.');
+  const meta = metaOf(sid, it);
+  if (!meta || !meta.imdbId) return meta;
+  if (meta.full) return meta;
+  const k = sid + '|' + itemId;
+  if (!moreBusy.has(k)) moreBusy.set(k, (async () => {
+    needQuota();
+    const d = await omdbm.details(omdbKey(), meta.imdbId);
+    const extra = Object.fromEntries(Object.entries(d).filter(([key]) => ['full', 'directors', 'cast', 'writers', 'plot', 'runtime', 'rated', 'awards', 'country', 'language'].includes(key)));
+    const ov = mem('overrides.json'), cache = mem('cache.json');
+    if (ov[ovKey(sid, itemId)]) { Object.assign(ov[ovKey(sid, itemId)], extra); flush('overrides.json'); }
+    else if (cache[cacheKey(it)]) { Object.assign(cache[cacheKey(it)], extra); flush('cache.json'); }
+    return metaOf(sid, it);
+  })().finally(() => moreBusy.delete(k)));
+  return moreBusy.get(k);
+});
+H('meta:imdb', 'user', id => {
+  if (!/^tt\d{5,10}$/.test(String(id))) throw new Error('Bad IMDb id');
+  return shell.openExternal('https://www.imdb.com/title/' + id + '/').then(() => true);
+});
+H('meta:reset', 'admin', async (sid, itemId) => {
+  const it = (scans.get(sid) || []).find(i => i.id === itemId);
+  delete mem('overrides.json')[ovKey(sid, itemId)]; flush('overrides.json');
+  if (it) { delete mem('cache.json')[cacheKey(it)]; flush('cache.json'); const token = crypto.randomBytes(4).toString('hex'); enrichToken.set(sid, token); enrich(sid, [it], token); }
+  return true;
+});
+
+H('lib:cancel', 'user', id => {
+  const j = scanJobs.get(id); if (j) j.stop = true;
+  enrichToken.set(id, 'stopped'); probeToken.set(id, 'stopped');
+  return true;
+});
+H('lib:scan', 'user', async (id, force) => {
+  const s = getServer(id);
+  if (force || !scans.has(id)) {
+    const old = scanJobs.get(id); if (old) old.stop = true;
+    const job = { stop: false }; scanJobs.set(id, job);
+    try { scans.set(id, await scanServer(s, job)); }
+    catch (e) { if (e.cancelled || job.stop) return { cancelled: true }; throw e; }
+    finally { if (scanJobs.get(id) === job) scanJobs.delete(id); }
+  }
+  const items = scans.get(id), admin = session.role === 'admin';
+  const out = items.map(({ _probe, fileSubs, probeFail, _files, _dir, ...it }) => ({ ...it, meta: metaOf(id, it),
+    ...(admin ? { loc: _dir ? { kind: 'folder', path: _dir, vids: _files.vids.length, n: _files.vids.length + _files.subs.length } : { kind: 'files', path: _files.vids[0], vids: _files.vids.length, n: _files.vids.length + _files.subs.length } } : {}) }));
+  const token = crypto.randomBytes(4).toString('hex');
+  enrichToken.set(id, token); probeToken.set(id, token);
+  enrich(id, items, token);
+  probeRun(s, items, token);
+  return { items: out, perms: permsOf.get(id) || null, quota: quota() };
+});
+
+/* ---------- rename / move / delete (admin) ---------- */
+// Everything is done through one small interface so direct NFS and a mounted drive behave the same. Paths are relative to the scanned folder.
+const segs = rel => {
+  const a = String(rel || '').split('/').filter(Boolean);
+  if (a.some(x => x === '.' || x === '..' || /[\\\0]/.test(x))) throw new Error('Bad path');
+  return a;
+};
+const parentOf = rel => { const a = segs(rel); const n = a.pop(); return [a.join('/'), n]; };
+async function withFs(s, fn) {
+  if (s.mode === 'nfs') {
+    const p = nfsP(s), root = await nfsc.mountRoot(p), c = await nfsc.openNfs(p);
+    try {
+      const base = await nfsc.descend(c, root, s.subdir);
+      const dirFh = async rel => { let fh = base; for (const x of segs(rel)) fh = (await c.lookup(fh, x)).fh; return fh; };
+      return await fn({
+        rename: async (from, to) => { const [fd, fn_] = parentOf(from), [td, tn] = parentOf(to); await c.rename(await dirFh(fd), fn_, await dirFh(td), tn); },
+        removeFile: async rel => { const [d, n] = parentOf(rel); await c.remove(await dirFh(d), n); },
+        removeTree: async rel => { const [d, n] = parentOf(rel); await c.rmTree(await dirFh(d), n); },
+        exists: async rel => { const [d, n] = parentOf(rel); try { await c.lookup(await dirFh(d), n); return true; } catch (e) { if (e.nfs === 2) return false; throw e; } },
+        dirs: async rel => (await c.list(await dirFh(rel))).filter(e => e.attrs && e.attrs.type === 2).map(e => e.name).sort((a, b) => a.localeCompare(b))
+      });
+    } finally { c.close(); }
+  }
+  const root = rootOf(s), at = rel => path.join(root, ...segs(rel));
+  return fn({
+    rename: (from, to) => fs.promises.rename(at(from), at(to)),
+    removeFile: rel => fs.promises.unlink(at(rel)),
+    removeTree: rel => fs.promises.rm(at(rel), { recursive: true }),
+    exists: rel => fs.promises.access(at(rel)).then(() => true, () => false),
+    dirs: async rel => (await fs.promises.readdir(at(rel), { withFileTypes: true })).filter(e => e.isDirectory()).map(e => e.name).sort((a, b) => a.localeCompare(b))
+  });
+}
+const itemOf = (sid, id) => {
+  const it = (scans.get(sid) || []).find(i => i.id === id);
+  if (!it) throw new Error('This title is not in the last scan. Press Rescan and try again.');
+  return it;
+};
+const needWrite = sid => { const p = permsOf.get(sid); if (p && !p.write) throw new Error('This server is read-only for this PC (' + (p.how === 'nfs' ? 'export is ro or the UID/GID has no write access' : 'mounted read-only') + ').'); };
+const okName = n => {
+  const v = String(n || '').trim();
+  if (!v || v.length > 200 || v === '.' || v === '..' || /[\/\\:*?"<>|\0-\x1f]/.test(v)) throw new Error('Name cannot be empty or contain  / \\ : * ? " < > |');
+  return v;
+};
+const dirOf = p => p.slice(0, p.lastIndexOf('/') + 1 > 0 ? p.lastIndexOf('/') : 0);
+const baseOf = p => p.slice(p.lastIndexOf('/') + 1);
+const join = (d, n) => (d ? d + '/' + n : n);
+
+// After files moved: carry the Assist choice and cached media info over to the new paths; the next scan picks up the rest.
+function migrate(sid, it, pairs) {
+  if (it.type === 'movie' && pairs.length) {
+    const ov = mem('overrides.json'), old = ovKey(sid, it.id), nid = ovKey(sid, sc.md5('movie|' + pairs[0][1]));
+    if (ov[old]) { ov[nid] = ov[old]; delete ov[old]; flush('overrides.json'); }
+  }
+  const pc = mem('probe.json');
+  for (const [from, to] of pairs) for (const k of Object.keys(pc)) {
+    const pre = sid + '|' + from + '|';
+    if (k.startsWith(pre)) { pc[sid + '|' + to + '|' + k.slice(pre.length)] = pc[k]; delete pc[k]; }
+  }
+  flush('probe.json'); scans.delete(sid);
+}
+const filesOf = it => [...it._files.vids, ...it._files.subs];
+
+H('item:dirs', 'admin', (sid, rel) => withFs(getServer(sid), async f => ({ path: segs(rel).join('/'), dirs: await f.dirs(rel) })));
+
+H('item:rename', 'admin', async (sid, id, newName) => {
+  const s = getServer(sid), it = itemOf(sid, id), name = okName(newName); needWrite(sid);
+  return withFs(s, async f => {
+    const pairs = [];
+    if (it._dir) {
+      const to = join(dirOf(it._dir), name);
+      if (to === it._dir) throw new Error('That is already the name');
+      if (await f.exists(to)) throw new Error('A folder named "' + name + '" already exists there');
+      await f.rename(it._dir, to);
+      for (const v of it._files.vids) pairs.push([v, to + v.slice(it._dir.length)]);
+    } else {
+      if (it.type !== 'movie' || it._files.vids.length !== 1) throw new Error('Renaming needs the title to be a single file or to have its own folder.');
+      const v = it._files.vids[0], dir = dirOf(v), file = baseOf(v), ext = file.slice(file.lastIndexOf('.')), oldBase = file.slice(0, file.lastIndexOf('.'));
+      const nb = name.toLowerCase().endsWith(ext.toLowerCase()) ? name.slice(0, -ext.length) : name;
+      if (nb === oldBase) throw new Error('That is already the name');
+      const moves = [[v, join(dir, nb + ext)]];
+      for (const sb of it._files.subs) { const b = baseOf(sb); if (b.startsWith(oldBase)) moves.push([sb, join(dirOf(sb), nb + b.slice(oldBase.length))]); }
+      for (const [, to] of moves) if (await f.exists(to)) throw new Error('"' + baseOf(to) + '" already exists');
+      for (const [from, to] of moves) await f.rename(from, to);
+      pairs.push(moves[0]);
+    }
+    migrate(sid, it, pairs); return true;
+  });
+});
+
+H('item:move', 'admin', async (sid, id, destRel) => {
+  const s = getServer(sid), it = itemOf(sid, id), dest = segs(destRel).join('/'); needWrite(sid);
+  return withFs(s, async f => {
+    if (dest && !(await f.dirs(dirOf(dest))).includes(baseOf(dest))) throw new Error('Destination folder does not exist');
+    const pairs = [];
+    if (it._dir) {
+      if (dest === it._dir || dest.startsWith(it._dir + '/')) throw new Error('Cannot move a folder into itself');
+      if (dest === dirOf(it._dir)) throw new Error('It is already in that folder');
+      const to = join(dest, baseOf(it._dir));
+      if (await f.exists(to)) throw new Error('"' + baseOf(it._dir) + '" already exists in the destination');
+      await f.rename(it._dir, to);
+      for (const v of it._files.vids) pairs.push([v, to + v.slice(it._dir.length)]);
+    } else {
+      const moves = filesOf(it).map(p => [p, join(dest, baseOf(p))]);
+      if (new Set(moves.map(m => m[1])).size !== moves.length) throw new Error('Some files share a name, so they cannot be moved together');
+      if (moves.every(([a, b]) => a === b)) throw new Error('It is already in that folder');
+      for (const [, to] of moves) if (await f.exists(to)) throw new Error('"' + baseOf(to) + '" already exists in the destination');
+      for (const [from, to] of moves) await f.rename(from, to);
+      for (const [from, to] of moves) if (it._files.vids.includes(from)) pairs.push([from, to]);
+    }
+    migrate(sid, it, pairs); return true;
+  });
+});
+
+H('item:delete', 'admin', async (sid, id, confirmTitle) => {
+  const s = getServer(sid), it = itemOf(sid, id); needWrite(sid);
+  if (confirmTitle !== it.title) throw new Error('Confirmation does not match the title');
+  return withFs(s, async f => {
+    if (it._dir) await f.removeTree(it._dir); else for (const p of filesOf(it)) await f.removeFile(p);
+    const ov = mem('overrides.json'); delete ov[ovKey(sid, it.id)]; flush('overrides.json');
+    scans.delete(sid); return true;
+  });
+});
+
+/* ---------- Play ---------- */
+// Direct NFS: NNES reads the file itself and serves it to the player on 127.0.0.1 (see stream.js), so neither a Windows NFS client
+// nor VLC's own NFS plugin is needed. Mount mode: the player opens the file on the mapped drive.
+const streams = require('./stream').make(line => { try { const f = path.join(app.getPath('userData'), 'stream.log'); if (isFile(f) && fs.statSync(f).size > 200000) fs.renameSync(f, f + '.old'); fs.appendFileSync(f, new Date().toISOString() + ' ' + line + '\n'); } catch { /* logging is best effort */ } });
+const isFile = p => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+function findPlayer() {
+  const set = rd('settings.json', {});
+  if (set.playerPath && isFile(set.playerPath)) return { path: set.playerPath, kind: /vlc/i.test(path.basename(set.playerPath)) ? 'vlc' : 'custom', name: path.basename(set.playerPath).replace(/\.exe$/i, '') };
+  const c = [];
+  if (process.platform === 'win32') for (const b of [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.ProgramW6432, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')]) { if (b) c.push(path.join(b, 'VideoLAN', 'VLC', 'vlc.exe')); }
+  else if (process.platform === 'darwin') c.push('/Applications/VLC.app/Contents/MacOS/VLC');
+  else c.push('/usr/bin/vlc', '/usr/local/bin/vlc', '/snap/bin/vlc');
+  const hit = c.find(isFile);
+  return hit ? { path: hit, kind: 'vlc', name: 'VLC' } : null;
+}
+async function nfsSource(s, rel) {
+  const c = await nfsc.openNfs(nfsP(s));
+  try {
+    const resolve = async () => { const root = await nfsc.mountRoot(nfsP(s)); let fh = await nfsc.descend(c, root, s.subdir); for (const x of segs(rel)) fh = (await c.lookup(fh, x)).fh; return fh; };
+    let fh = (nfsFhs.get(s.id) || new Map()).get(rel), a;
+    if (fh) { try { a = await c.attrs(fh); } catch { fh = null; } }      // stale handle: look the path up again
+    if (!fh) { fh = await resolve(); a = await c.attrs(fh); }
+    return { size: a.size, read: (o, l) => c.readRange(fh, o, l, 32768, 32), close: () => c.close() };
+  } catch (e) { c.close(); throw e; }
+}
+const subsFor = (it, rel) => {
+  const base = baseOf(rel).replace(/\.[^.]+$/, '').toLowerCase();
+  return (it._files.vids.length === 1 ? it._files.subs : it._files.subs.filter(p => baseOf(p).toLowerCase().includes(base))).slice(0, 6);
+};
+H('play:status', 'user', () => { const p = findPlayer(); return p ? { found: true, name: p.name, path: p.path } : { found: false }; });
+H('play:files', 'user', (sid, id) => {
+  const it = itemOf(sid, id);
+  return { title: it.title, type: it.type, files: it._files.vids.slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(rel => ({ rel, name: baseOf(rel) })) };
+});
+H('play:open', 'user', async (sid, id, rel) => {
+  const s = getServer(sid), it = itemOf(sid, id);
+  if (!it._files.vids.includes(rel)) throw new Error('That file does not belong to this title');
+  const player = findPlayer();
+  let target, subs = [];
+  if (s.mode === 'nfs') {
+    await streams.start();
+    const mk = r => streams.url({ open: () => nfsSource(s, r), mime: require('./stream').mimeOf(r) }, baseOf(r));
+    target = mk(rel); subs = subsFor(it, rel).map(mk);
+  } else target = path.join(rootOf(s), ...segs(rel));
+  // Only when the admin chose "mapped drive" in Settings > Play mode, and the server has a drive filled in
+  const viaDrive = s.mode === 'nfs' && s.playRoot && rd('settings.json', {}).playMode === 'drive';
+  if (viaDrive) { target = path.join(s.playRoot, s.subdir || '', ...segs(rel)); subs = []; }
+  if (!player) return { started: false, reason: 'noplayer', mode: viaDrive || isLocalFs(s) ? 'mount' : 'nfs', link: s.mode === 'nfs' && !viaDrive ? target : null };
+  // VLC can load external subtitles from several URLs at once; other players get just the video
+  const args = player.kind === 'vlc' && subs.length ? [target, '--input-slave=' + subs.join('#')] : [target];
+  const child = require('child_process').spawn(player.path, args, { detached: true, stdio: 'ignore', windowsHide: false });
+  child.on('error', () => {}); child.unref();
+  return { started: true, player: player.name };
+});
+H('play:default', 'user', async (sid, id, rel) => {      // mount mode only: let Windows pick the program
+  const s = getServer(sid), it = itemOf(sid, id);
+  if (!isLocalFs(s) || !it._files.vids.includes(rel)) throw new Error('Not available for this server');
+  const err = await shell.openPath(path.join(rootOf(s), ...segs(rel)));
+  if (err) throw new Error(err);
+  return true;
+});
+H('play:choose', 'admin', async () => {
+  const r = await dialog.showOpenDialog({ title: 'Choose your video player', properties: ['openFile'], filters: process.platform === 'win32' ? [{ name: 'Programs', extensions: ['exe'] }, { name: 'All files', extensions: ['*'] }] : [] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  wr('settings.json', { ...rd('settings.json', {}), playerPath: r.filePaths[0] });
+  return findPlayer();
+});
+H('play:copy', 'user', text => {
+  if (!/^http:\/\/127\.0\.0\.1:\d+\/s\/[0-9a-f]{32}\/[^/\s]+$/.test(String(text))) throw new Error('Nothing to copy');
+  clipboard.writeText(String(text)); return true;
+});
+H('play:getvlc', 'user', () => shell.openExternal('https://www.videolan.org/vlc/').then(() => true));
+app.on && app.on('will-quit', () => streams.stop());
+
+/* ---------- window ---------- */
+app.setAppUserModelId('hr.nnes.app');
+app.whenReady().then(() => {
+  win = new BrowserWindow({
+    width: 1380, height: 880, minWidth: 1040, minHeight: 640, backgroundColor: '#14080a',
+    autoHideMenuBar: true, title: 'NNES - Nether NFS Entertainment System',
+    icon: path.join(__dirname, 'build', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', e => e.preventDefault());
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+});
+app.on('window-all-closed', () => app.quit());

@@ -1,0 +1,641 @@
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtSize = b => b >= 2 ** 40 ? (b / 2 ** 40).toFixed(2) + ' TB' : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + ' GB' : Math.round(b / 2 ** 20) + ' MB';
+const isAdmin = () => S.me && S.me.role === 'admin';
+
+const S = { quota: null, theme: 'nether', perms: null, note: null, me: null, servers: [], sid: null, items: [], view: 'home', scanning: false, err: null,
+  act: { scan: false, meta: null, probe: null }, edit: null, f: { q: '', type: 'all', genre: 'all', quality: 'all', sub: 'all', sort: 'title' } };
+
+const GENRE = { Comedy: '#22d3ee', Horror: '#ef4444', Action: '#fb923c', Adventure: '#f59e0b', Animation: '#f472b6', Crime: '#78716c',
+  Documentary: '#a3e635', Drama: '#818cf8', Family: '#fde047', Fantasy: '#c084fc', History: '#b45309', Music: '#34d399',
+  Musical: '#2dd4bf', Mystery: '#6366f1', Romance: '#fb7185', 'Sci-Fi': '#3b82f6', Thriller: '#94a3b8', War: '#65a30d',
+  Western: '#d97706', Sport: '#0ea5e9', Biography: '#e879f9', 'Reality-TV': '#f0abfc', 'Talk-Show': '#fdba74', News: '#cbd5e1' };
+const gcol = g => GENRE[g] || '#9ca3af';
+
+/* ---------- pixel art ---------- */
+/* ---------- themes ---------- */
+const THEMES = {
+  nether:    { name: 'Nether',    note: 'Dark red brick and lava glow', sw: ['#2e1218', '#561f29', '#ff7a1a', '#ffd45e'], tex: ['#3d0f12', '#4a1214', '#571618', '#3a0d10', '#661c1a', '#2f0a0d', '#7a2a1c', '#4a1214'] },
+  overworld: { name: 'Overworld', note: 'Light: grass, dirt and oak',   sw: ['#f6f1e2', '#8a6a3c', '#4f9d2f', '#bfe2ff'], tex: ['#5d9b3a', '#6aae45', '#4f8a30', '#7a5a34', '#8b6a3f', '#7d7d7d', '#6b6b6b', '#5d9b3a'] },
+  end:       { name: 'End',       note: 'Dark: obsidian and purple',    sw: ['#1c1334', '#4a3180', '#c24bff', '#e6e29a'], tex: ['#120b20', '#1a1030', '#0e0818', '#241540', '#2d1b4e', '#0b0614', '#3b3558', '#1a1030'] },
+  warden:    { name: 'Warden',    note: 'Dark: sculk and teal glow',    sw: ['#0a2227', '#12545c', '#19b8b0', '#3de6e0'], tex: ['#041216', '#06181d', '#082026', '#0a2a31', '#071a1e', '#0e3a42', '#0a2227', '#06181d'] }
+};
+const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } } };
+function bgTexture(theme) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d'), pal = (THEMES[theme] || THEMES.nether).tex;
+  for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) { x.fillStyle = pal[Math.random() * pal.length | 0]; x.fillRect(i * 8, j * 8, 8, 8); }
+  document.body.style.backgroundImage = `linear-gradient(var(--tex-a),var(--tex-b)),url(${c.toDataURL()})`;
+}
+function applyTheme(t, remember) {
+  if (!THEMES[t]) t = 'nether';
+  document.documentElement.dataset.theme = t; S.theme = t; bgTexture(t);
+  if (remember) { ls.set('theme', t); if (S.me) ls.set('theme.' + S.me.name, t); }
+  document.querySelectorAll('[data-theme-pick]').forEach(b => b.classList.toggle('on', b.dataset.themePick === t));
+}
+function logo(px = 4, anim = false) { // nether portal: obsidian frame, purple swirl (animated = interior shimmers)
+  const W = 6, Hh = 8; let seed = 7, r = '';
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) {
+    const edgeX = x === 0 || x === W - 1, edgeY = y === 0 || y === Hh - 1;
+    if (edgeX && edgeY) continue;
+    const edge = edgeX || edgeY, c = edge ? ['#14091f', '#1d0f2e', '#2a1545'][rnd() * 3 | 0] : ['#7b2fe0', '#9b4dff', '#b57bff', '#6a1fc9'][rnd() * 4 | 0];
+    r += anim && !edge ? `<rect class="pp" x="${x * 8}" y="${y * 8}" width="8" height="8" style="animation-delay:-${(rnd() * 1.4).toFixed(2)}s"/>`
+      : `<rect x="${x * 8}" y="${y * 8}" width="8" height="8" fill="${c}"/>`;
+  }
+  return `<svg viewBox="0 0 ${W * 8} ${Hh * 8}" width="${W * px}" height="${Hh * px}" shape-rendering="crispEdges" aria-hidden="true">${r}</svg>`;
+}
+
+/* ---------- badges ---------- */
+const imdb = v => v == null ? '<span class="na">IMDb &ndash;</span>' : `<span class="imdb" title="IMDb rating"><i>IMDb</i><em>${v.toFixed(1)}</em></span>`;
+const tomato = fresh => fresh
+  ? '<svg viewBox="0 0 20 20"><circle cx="10" cy="11.5" r="7.5" fill="#fa320a"/><path d="M10 4.2c-1.2-2-3.4-2.4-4.6-1.8 1 .5 1.6 1.2 1.9 2-1.6-.3-3 .2-3.8 1.2 1.7-.2 3.3 0 4.5 1 .9-.6 1.5-1.4 2-2.4z" fill="#2e9e3d"/></svg>'
+  : '<svg viewBox="0 0 20 20"><path d="M10 3l2 3.2 3.6-.9-.8 3.6 3.2 2-3 2.3 1 3.6-3.8-.6-2.2 3-2-3-3.8.6 1-3.6-3-2.3 3.2-2-.8-3.6 3.6.9z" fill="#7aa81f" stroke="#4d6d10" stroke-width=".7"/></svg>';
+const rt = v => v == null ? '<span class="na">RT &ndash;</span>' : `<span class="rt" title="Rotten Tomatoes">${tomato(v >= 60)}${v}%</span>`;
+const dolbyIcon = '<svg viewBox="0 0 24 12"><path d="M0 0h4a6 6 0 0 1 0 12H0z"/><path d="M24 0h-4a6 6 0 0 0 0 12h4z"/></svg>';
+function audioBadge(a) {
+  if (/^DTS/.test(a)) return `<span class="badge a-dts" title="Audio">${esc(a)}</span>`;
+  if (/^(AC3|EAC3|TrueHD|Atmos)$/.test(a)) return `<span class="badge a-dolby" title="Audio">${dolbyIcon}${esc(a === 'EAC3' ? 'DD+' : a === 'AC3' ? 'DD' : a)}</span>`;
+  return `<span class="badge a-other" title="Audio">${esc(a)}</span>`;
+}
+const flag = c => `<svg class="flag" viewBox="0 0 60 30" role="img" aria-label="${c === 'gb' ? 'English' : 'Croatian/Balkan'} subtitles"><title>${c === 'gb' ? 'English subtitles' : 'Croatian / Serbian / Bosnian subtitles'}</title><use href="#flag-${c}"/></svg>`;
+function flags(subs) {
+  if (!subs.length) return '<span class="nosub">no subs</span>';
+  return ['gb', 'hr'].filter(c => subs.includes(c)).map(flag).join('') + (subs.includes('?') ? '<span class="sub-tag" title="Subtitle file, language unknown">SUB</span>' : '');
+}
+const genreChip = g => `<span class="chip" style="color:${gcol(g)};border-color:${gcol(g)}">${esc(g)}</span>`;
+
+function card(it) {
+  const m = it.meta || {}, pend = !it.meta && S.act.meta && S.act.meta.done < S.act.meta.total;
+  const hot = isAdmin() && (!it.meta || !m.found || m.fuzzy);
+  const tip = m.title && m.title.toLowerCase() !== it.title.toLowerCase() ? `Matched: ${m.title}${m.year ? ' (' + m.year + ')' : ''}` : '';
+  return `<article class="card" data-id="${it.id}">
+  <div class="poster${pend ? ' pending' : ''}" ${tip ? `title="${esc(tip)}"` : ''}>${m.poster ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(m.poster)}" alt="">` : `<div class="noposter">${esc(it.title)}</div>`}
+    <span class="type ${it.type === 'show' ? 'series' : 'movie'}">${it.type === 'show' ? 'SERIES' : 'MOVIE'}</span>
+    ${hot ? `<button class="assist hot" data-assist="${it.id}" title="This title is not matched yet or the match is a guess. Choose the right one.">Assist</button>` : ''}</div>
+  <div class="info">
+    <h3 title="${esc(it.title)}">${esc(it.title)} <small>${it.year || ''}</small>${m.fuzzy ? ' <span class="fz" title="Loose match. Check it with Assist.">?</span>' : ''}</h3>
+    <div class="genres">${(m.genres || []).map(genreChip).join('')}</div>
+    <div class="ratings">${imdb(m.imdb)}${rt(m.rt)}</div>
+    <div class="tech">${it.quality ? `<span class="badge q${it.quality}">${it.quality}</span>` : ''}<span class="badge cont">${esc(it.container)}</span>${it.audio.map(audioBadge).join('')}</div>
+    <div class="foot"><span class="size">${fmtSize(it.size)}${it.type === 'show' ? ` &middot; ${it.episodes} ep` : ''}</span><span class="flags">${flags(it.subs)}</span></div>
+  </div></article>`;
+}
+
+/* ---------- donut chart ---------- */
+function donut(data, fmt = v => v) {
+  const tot = data.reduce((a, d) => a + d.value, 0);
+  if (!tot) return '<div class="empty">No data yet</div>';
+  const C = 2 * Math.PI * 48; let off = 0, segs = '';
+  for (const d of data) {
+    if (!d.value) continue;
+    const f = d.value / tot;
+    segs += `<circle cx="70" cy="70" r="48" fill="none" stroke="${d.color}" stroke-width="26" stroke-dasharray="${f * C} ${C}" stroke-dashoffset="${-off * C}" transform="rotate(-90 70 70)"/>`;
+    off += f;
+  }
+  const svg = `<svg viewBox="0 0 140 140" width="150" height="150" role="img"><circle cx="70" cy="70" r="61" fill="none" stroke="var(--line)" stroke-width="3"/><circle cx="70" cy="70" r="35" fill="none" stroke="var(--line)" stroke-width="3"/>${segs}</svg>`;
+  const leg = data.filter(d => d.value).map(d => `<li><i style="background:${d.color}"></i><span>${esc(d.label)}</span><span>${fmt(d.value)}</span></li>`).join('');
+  return `<div class="chart">${svg}<ul class="legend">${leg}</ul></div>`;
+}
+
+/* ---------- toast ---------- */
+function toast(msg, bad) {
+  const d = document.createElement('div'); if (bad) d.className = 'bad'; d.textContent = msg;
+  $('#toast').appendChild(d); setTimeout(() => d.remove(), bad ? 6000 : 3500);
+}
+
+/* ---------- auth ---------- */
+async function boot() {
+  applyTheme(ls.get('theme') || 'nether');
+  const st = await api.status();
+  if (!st.hasUsers) return authScreen('setup');
+  if (st.me) { S.me = st.me; return startApp(); }
+  authScreen('login');
+}
+function authScreen(mode) {
+  $('#root').innerHTML = `<div class="auth"><div class="authbox">${logo(7)}
+    <h1 class="title">NNES</h1><p class="sub">Nether NFS Entertainment System</p>
+    <form id="af"><label>Username<input name="u" autocomplete="username" required autofocus></label>
+    <label>Password<input name="p" type="password" autocomplete="current-password" required></label>
+    ${mode === 'setup' ? '<p class="hint">First launch: create the admin account.</p>' : ''}
+    <div class="err" id="ae"></div>
+    <button class="btn primary">${mode === 'setup' ? 'Create admin account' : 'Enter the Nether'}</button></form></div></div>`;
+  $('#af').onsubmit = async e => {
+    e.preventDefault(); const fd = new FormData(e.target);
+    try { S.me = await (mode === 'setup' ? api.setup : api.login)(fd.get('u'), fd.get('p')); await startApp(); }
+    catch (err) { $('#ae').textContent = err.message; }
+  };
+}
+
+/* ---------- shell ---------- */
+async function startApp() {
+  const mine = ls.get('theme.' + S.me.name); if (mine) applyTheme(mine);
+  S.servers = await api.servers.list();
+  S.sid = localStorage.getItem('sid');
+  if (!S.servers.find(s => s.id === S.sid)) S.sid = S.servers[0] ? S.servers[0].id : null;
+  S.view = 'home'; S.items = [];
+  shell();
+  if (S.sid) loadLib(false); else render();
+}
+function shell() {
+  $('#root').innerHTML = `<header class="top">
+    <div class="brand">${logo(4)}<div><b>NNES</b><small>Nether NFS Entertainment System</small></div></div>
+    <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="settings">Settings</button></nav>
+    <div class="right"><div class="act" id="act" hidden>${logo(2, true)}<span id="actt"></span><button class="btn sm" id="stop" title="Stop reading and loading">Stop</button></div><span id="quota"></span><span id="disk"></span><span id="perm"></span><select id="srv" aria-label="Server"></select><button class="btn" id="rescan">Rescan</button>
+    <span class="who">${esc(S.me.name)}<em>${esc(S.me.role)}</em></span><button class="btn" id="out">Log out</button></div></header><main id="view"></main>`;
+  document.querySelectorAll('nav [data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
+  $('#srv').onchange = e => { S.sid = e.target.value; localStorage.setItem('sid', S.sid); loadLib(false); };
+  $('#rescan').onclick = () => S.sid && loadLib(true);
+  $('#stop').onclick = stopWork;
+  $('#out').onclick = async () => { await api.logout(); S.me = null; authScreen('login'); };
+  fillServerSelect();
+  const hh = () => { const h = $('.top'); if (h) document.documentElement.style.setProperty('--hh', h.offsetHeight + 'px'); };
+  hh(); window.addEventListener('resize', hh);
+}
+function fillServerSelect() {
+  const el = $('#srv'); if (!el) return;
+  el.innerHTML = S.servers.length ? S.servers.map(s => `<option value="${s.id}" ${s.id === S.sid ? 'selected' : ''}>${esc(s.name)}</option>`).join('') : '<option>No servers</option>';
+}
+function go(v) {
+  S.view = v;
+  document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  render();
+}
+function render() {
+  document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
+  const v = $('#view'); if (!v) return;
+  if (S.view === 'settings') return settingsView();
+  if (!S.servers.length) {
+    v.innerHTML = `<div class="panel empty"><b>No server yet</b>${isAdmin() ? 'Open Settings and add your NFS server.' : 'Ask an admin to add a server.'}</div>`; return;
+  }
+  if (S.scanning) { v.innerHTML = `<div class="loading">${logo(8, true)}<p>Reading the library over NFS...</p><small>Large libraries can take a moment.</small><p><button class="btn" data-stop>Stop scan</button></p></div>`; return; }
+  if (S.note && !S.items.length) { v.innerHTML = `<div class="panel empty"><b>${esc(S.note)}</b>Press Rescan to read the server again.</div>`; return; }
+  if (S.err) { v.innerHTML = `<div class="panel empty"><b>Cannot read this server</b>${esc(S.err)}</div>`; return; }
+  S.view === 'home' ? homeView() : libraryView();
+}
+async function loadLib(force) {
+  const sid = S.sid; S.scanning = true; S.err = null; S.note = null; S.act = { scan: true, meta: null, probe: null }; renderAct(); render();
+  try {
+    const r = await api.lib.scan(sid, force); if (sid !== S.sid) return;
+    S.quota = r.quota || S.quota; renderQuota();
+    if (r.cancelled) { S.note = 'Scan stopped'; toast('Scan stopped'); } else { S.items = r.items; S.perms = r.perms || null; }
+  }
+  catch (e) { if (sid !== S.sid) return; S.items = []; S.err = e.message; }
+  S.act.scan = false; S.scanning = false; renderAct(); renderPerm(); render(); loadDisk(sid);
+}
+async function stopWork() {
+  if (!S.sid) return;
+  try { await api.lib.cancel(S.sid); } catch (e) { toast(e.message, true); }
+  S.act.meta = null; S.act.probe = null; renderAct();
+  if (!S.scanning) toast('Stopped. Posters and media info already loaded are kept; Rescan continues the rest.');
+}
+document.addEventListener('click', e => { if (e.target.closest('[data-stop]')) stopWork(); });
+const resetAt = () => { const d = new Date(); d.setUTCHours(24, 0, 0, 0); return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+function renderQuota() {
+  const el = $('#quota'), q = S.quota; if (!el) return;
+  if (!q) { el.innerHTML = ''; return; }
+  const bad = q.state === 'exhausted', warn = q.state === 'paused' || q.used / q.limit > 0.9;
+  el.innerHTML = `<span class="perm ${bad ? 'ro' : warn ? 'warn' : 'rw'}" title="${esc(`OMDb requests today: ${q.used} of ${q.limit}. The count resets at 00:00 UTC (${resetAt()} your time).` + (q.state === 'paused' ? ' Automatic loading is paused to keep the last few requests for Assist.' : ''))}">OMDb ${bad ? 'LIMIT' : q.used + '/' + q.limit}</span>`;
+}
+function quotaBanner() {
+  const q = S.quota; if (!q || q.state === 'ok') return '';
+  const waiting = S.items.filter(i => !i.meta).length;
+  return `<div class="warn qb"><b>${q.state === 'exhausted' ? 'OMDb daily limit reached' : 'OMDb limit almost reached'} (${q.used}/${q.limit}).</b> ${waiting ? waiting + ' titles still have no poster or score. ' : ''}NNES stopped asking and will load the rest on the next Rescan after ${resetAt()} (00:00 UTC), ${q.state === 'exhausted' ? 'Assist is off until then' : 'the last requests are kept for Assist'}. Titles that already have data are not requested again.</div>`;
+}
+function accessWord(p) { return !p ? 'Unknown' : p.write ? 'Read + write' : p.read ? 'Read only' : 'No access'; }
+/* ---------- free space ---------- */
+async function loadDisk(sid) {
+  S.disk = null; renderDisk();
+  try { const d = await api.disk.get(sid); if (sid === S.sid) { S.disk = d; renderDisk(); } } catch { /* not every server can report it */ }
+}
+function renderDisk() {
+  const el = $('#disk'); if (!el) return;
+  const d = S.disk; if (!d || !d.total) { el.innerHTML = ''; return; }
+  const free = d.avail != null ? d.avail : d.free, pct = Math.max(0, Math.min(100, Math.round((1 - free / d.total) * 100))), low = free / d.total < 0.1;
+  el.innerHTML = `<span class="disk${low ? ' low' : ''}" title="${esc(`Server disk: ${fmtSize(d.total - free)} used of ${fmtSize(d.total)} (${pct}%). ${fmtSize(free)} free.${low ? ' Less than 10% is free.' : ''}`)}"><i style="width:${pct}%"></i><b>${fmtSize(free)} free</b></span>`;
+}
+
+/* ---------- export ---------- */
+const csvCell = v => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };   // leading ' stops spreadsheet formulas
+function exportRows() {
+  return filtered().map(it => { const m = it.meta || {}; return {
+    Title: it.title, Year: it.year || '', Type: it.type === 'show' ? 'Series' : 'Movie', Genres: (m.genres || []).join(', '),
+    IMDb: m.imdb ?? '', RottenTomatoes: m.rt != null ? m.rt + '%' : '', Quality: it.quality || '', Container: it.container || '',
+    Audio: (it.audio || []).join(', '), Episodes: it.type === 'show' ? it.episodes : '', SizeGB: (it.size / 2 ** 30).toFixed(2),
+    Subtitles: (it.subs || []).map(s => s === 'gb' ? 'English' : s === 'hr' ? 'Croatian' : s).join(', '), IMDbLink: m.imdbId ? 'https://www.imdb.com/title/' + m.imdbId + '/' : '' }; });
+}
+function exportHtml(rows) {
+  const cols = Object.keys(rows[0] || { Title: 1 }).filter(c => c !== 'IMDbLink');
+  const cell = (r, c) => c === 'Title' && r.IMDbLink ? `<a href="${esc(r.IMDbLink)}">${esc(r.Title)}</a>` : esc(r[c]);
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>NNES library</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+body{margin:0;background:#140a0a;color:#f1e3d3;font:14px/1.4 Consolas,monospace}header{padding:16px 20px;background:#2a0e0e;border-bottom:3px solid #c0561a}h1{margin:0;font-size:20px;color:#ffd75e}
+p{margin:4px 0 0;opacity:.7}input{margin:14px 20px;padding:8px 10px;width:min(420px,90%);background:#1f0f0f;border:2px solid #5a2a1a;color:inherit;font:inherit}
+table{border-collapse:collapse;margin:0 20px 30px;width:calc(100% - 40px)}th,td{padding:6px 9px;border-bottom:1px solid #3a1c14;text-align:left;white-space:nowrap}th{position:sticky;top:0;background:#2a0e0e;cursor:pointer;color:#ffd75e}
+a{color:#ff9d4d}tr:hover td{background:#221010}td:first-child{white-space:normal}</style></head><body>
+<header><h1>NNES library</h1><p>${rows.length} titles &middot; exported ${new Date().toLocaleDateString()}</p></header>
+<input id="q" placeholder="Filter..." oninput="f()"><table id="t"><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>
+${rows.map(r => `<tr>${cols.map(c => `<td>${cell(r, c)}</td>`).join('')}</tr>`).join('\n')}</tbody></table>
+<script>function f(){var q=document.getElementById('q').value.toLowerCase();document.querySelectorAll('#t tbody tr').forEach(function(r){r.hidden=r.textContent.toLowerCase().indexOf(q)<0})}
+document.querySelectorAll('#t th').forEach(function(h,i){var d=1;h.onclick=function(){var b=document.querySelector('#t tbody'),rs=[].slice.call(b.rows);d=-d;rs.sort(function(a,c){var x=a.cells[i].textContent,y=c.cells[i].textContent,nx=parseFloat(x),ny=parseFloat(y);return (isNaN(nx)||isNaN(ny)?x.localeCompare(y):nx-ny)*d});rs.forEach(function(r){b.appendChild(r)})}})</script></body></html>`;
+}
+async function doExport(kind) {
+  const rows = exportRows(); if (!rows.length) return toast('Nothing to export with the current filters', true);
+  const text = kind === 'csv' ? [Object.keys(rows[0]).join(','), ...rows.map(r => Object.values(r).map(csvCell).join(','))].join('\r\n') : exportHtml(rows);
+  try { const p = await api.exportLib(kind, text); if (p) toast(`Saved ${rows.length} titles to ${p}`); } catch (e) { toast(e.message, true); }
+}
+
+function renderPerm() {
+  const el = $('#perm'); if (!el) return;
+  const p = S.perms;
+  el.innerHTML = p ? `<span class="perm ${p.write ? 'rw' : 'ro'}" title="${esc('Access for this PC: ' + [p.read && 'read', p.write && 'write', p.delete && 'delete'].filter(Boolean).join(', ') + (p.mode ? ` (folder ${p.mode}, owner ${p.uid}:${p.gid})` : ''))}">${p.write ? 'READ + WRITE' : 'READ ONLY'}</span>` : '';
+}
+function renderAct() {
+  const el = $('#act'); if (!el) return;
+  const a = S.act, parts = [];
+  if (a.scan) parts.push('Reading NFS');
+  if (a.meta) parts.push(`Posters and ratings ${a.meta.done}/${a.meta.total}`);
+  if (a.probe) parts.push(`Media info ${a.probe.done}/${a.probe.total}`);
+  el.hidden = !parts.length;
+  $('#actt').textContent = parts.join('  \u00b7  ');
+}
+
+/* ---------- home ---------- */
+function homeView() {
+  const it = S.items, movies = it.filter(i => i.type === 'movie'), shows = it.filter(i => i.type === 'show');
+  const libSize = it.reduce((a, i) => a + i.size, 0);
+  const gc = {}; it.forEach(i => ((i.meta && i.meta.genres) || []).forEach(g => gc[g] = (gc[g] || 0) + 1));
+  const ge = Object.entries(gc).sort((a, b) => b[1] - a[1]);
+  const genres = ge.slice(0, 8).map(([label, value]) => ({ label, value, color: gcol(label) }));
+  const rest = ge.slice(8).reduce((a, e) => a + e[1], 0); if (rest) genres.push({ label: 'Other', value: rest, color: '#6b7280' });
+  const qc = { '4K': 0, '1080p': 0, '720p': 0, SD: 0, Unknown: 0 }; it.forEach(i => qc[i.quality || 'Unknown']++);
+  const qcol = { '4K': '#e7b933', '1080p': '#2563eb', '720p': '#0e7490', SD: '#6b7280', Unknown: '#9a8f8f' };
+  const AC = { 'DTS-HD MA': ['DTS-HD MA', '#b91c1c'], 'DTS:X': ['DTS:X', '#ef4444'], 'DTS-HD': ['DTS-HD', '#dc2626'], DTS: ['DTS', '#f87171'], TrueHD: ['TrueHD', '#1d4ed8'], EAC3: ['DD+ (EAC3)', '#3b82f6'],
+    AC3: ['DD (AC3)', '#93c5fd'], AAC: ['AAC', '#16a34a'], FLAC: ['FLAC', '#eab308'], Opus: ['Opus', '#a855f7'], MP3: ['MP3', '#f59e0b'], PCM: ['PCM', '#14b8a6'] };
+  const ac = {}; it.forEach(i => { const k = i.audio && i.audio[0] ? i.audio[0] : 'Unknown'; ac[k] = (ac[k] || 0) + 1; });
+  const audioData = Object.entries(ac).sort((a, b) => b[1] - a[1]).map(([k, value]) => ({ label: (AC[k] || [k])[0], value, color: (AC[k] || [0, k === 'Unknown' ? '#6b7280' : '#9ca3af'])[1] }));
+  const sizeOf = list => list.reduce((a, i) => a + i.size, 0);
+  const fhd = it.filter(i => i.quality === '4K' || i.quality === '1080p').length;
+  const noSubs = it.filter(i => !i.subs.length).length;
+  $('#view').innerHTML = `<div class="tiles">
+    <div class="tile"><b>${movies.length}</b><span>movies</span></div>
+    <div class="tile"><b>${shows.length}</b><span>series</span></div><div class="tile"><b>${fmtSize(libSize)}</b><span>library size</span></div>
+    <div class="tile"><b>${fhd}</b><span>Full HD or better</span></div><div class="tile"><b>${noSubs}</b><span>without subtitles</span></div><div class="tile"><b class="sm">${accessWord(S.perms)}</b><span>your access to this server</span></div></div>
+    <div class="charts">
+    <section class="panel"><h2>Movies and series</h2>${donut([{ label: 'Movies', value: movies.length, color: '#ff7a1a' }, { label: 'Series', value: shows.length, color: '#a855f7' }])}</section>
+    <section class="panel"><h2>Genres</h2>${genres.length ? donut(genres) : '<div class="empty">Genres appear once metadata is loaded. Add an OMDb key in Settings.</div>'}</section>
+    <section class="panel"><h2>Library size</h2>${donut([{ label: 'Movies', value: sizeOf(movies), color: '#ff7a1a' }, { label: 'Series', value: sizeOf(shows), color: '#a855f7' }], fmtSize)}</section>
+    <section class="panel"><h2>Video quality</h2>${donut(Object.keys(qc).map(k => ({ label: k, value: qc[k], color: qcol[k] })))}</section>
+    <section class="panel"><h2>Audio</h2>${donut(audioData)}</section>
+</div>`;
+}
+
+/* ---------- library ---------- */
+function filtered() {
+  const f = S.f, q = f.q.toLowerCase();
+  const a = S.items.filter(it => {
+    const g = (it.meta && it.meta.genres) || [];
+    if (f.type !== 'all' && it.type !== f.type) return false;
+    if (q && !(it.title.toLowerCase().includes(q) || String(it.year || '').includes(q) || g.join(' ').toLowerCase().includes(q))) return false;
+    if (f.genre !== 'all' && !g.includes(f.genre)) return false;
+    if (f.quality !== 'all' && it.quality !== f.quality) return false;
+    if (f.sub === 'none' && it.subs.length) return false;
+    if ((f.sub === 'gb' || f.sub === 'hr') && !it.subs.includes(f.sub)) return false;
+    return true;
+  });
+  const n = x => x || 0;
+  const cmp = { title: (x, y) => x.title.localeCompare(y.title), imdb: (x, y) => n(y.meta && y.meta.imdb) - n(x.meta && x.meta.imdb),
+    rt: (x, y) => n(y.meta && y.meta.rt) - n(x.meta && x.meta.rt), size: (x, y) => y.size - x.size, year: (x, y) => n(y.year) - n(x.year) }[f.sort];
+  return a.sort(cmp);
+}
+function libraryView() {
+  const f = S.f, genres = [...new Set(S.items.flatMap(i => (i.meta && i.meta.genres) || []))].sort();
+  const sel = (id, label, opts, val) => `<label>${label}<select id="${id}">${opts.map(([v, t]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  $('#view').innerHTML = `<div class="bar"><label class="grow">Search<input id="fq" placeholder="Title, year or genre" value="${esc(f.q)}"></label>
+    ${sel('ft', 'Type', [['all', 'All'], ['movie', 'Movies'], ['show', 'Series']], f.type)}
+    ${sel('fg', 'Genre', [['all', 'All genres'], ...genres.map(g => [g, g])], f.genre)}
+    ${sel('fqq', 'Quality', [['all', 'Any'], ['4K', '4K'], ['1080p', '1080p'], ['720p', '720p'], ['SD', 'SD']], f.quality)}
+    ${sel('fs', 'Subtitles', [['all', 'Any'], ['gb', 'English'], ['hr', 'Croatian / Balkan'], ['none', 'None']], f.sub)}
+    ${sel('fo', 'Sort by', [['title', 'Title'], ['imdb', 'IMDb score'], ['rt', 'Rotten Tomatoes'], ['size', 'Size'], ['year', 'Year']], f.sort)}
+    <span class="count" id="cnt"></span><span class="xport"><button class="btn sm" data-export="csv" title="Save the titles shown here as a spreadsheet file">Export CSV</button><button class="btn sm" data-export="html" title="Save the titles shown here as a web page you can share">Export HTML</button></span></div><div id="qb">${quotaBanner()}</div><div class="grid" id="grid"></div>`;
+  const bind = (id, key) => $(id).oninput = e => { f[key] = e.target.value; drawGrid(); };
+  bind('#fq', 'q'); bind('#ft', 'type'); bind('#fg', 'genre'); bind('#fqq', 'quality'); bind('#fs', 'sub'); bind('#fo', 'sort');
+  drawGrid();
+}
+function drawGrid() {
+  const g = $('#grid'); if (!g) return;
+  const a = filtered();
+  const qb = $('#qb'); if (qb) qb.innerHTML = quotaBanner();
+  $('#cnt').textContent = `${a.length} of ${S.items.length} titles`;
+  g.innerHTML = a.length ? a.map(card).join('') : '<div class="empty" style="grid-column:1/-1"><b>Nothing matches</b>Loosen the filters or rescan the server.</div>';
+}
+
+/* ---------- settings ---------- */
+const appearancePanel = () => `<section class="panel"><h2>Appearance</h2><div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button type="button" class="theme${k === S.theme ? ' on' : ''}" data-theme-pick="${k}"><span class="sw">${t.sw.map(c => `<i style="background:${c}"></i>`).join('')}</span><b>${t.name}</b><small>${t.note}</small></button>`).join('')}</div>
+  <p class="note">The choice is remembered per user on this PC.</p></section>`;
+async function settingsView() {
+  const v = $('#view');
+  if (!isAdmin()) {   // read-only users only get the look of the app
+    v.innerHTML = `<div class="cols">${appearancePanel()}</div>`;
+    v.onclick = ev => { const tp = ev.target.closest('[data-theme-pick]'); if (tp) applyTheme(tp.dataset.themePick, true); };
+    return;
+  }
+  v.innerHTML = `<div class="loading">${logo(6, true)}<p>Loading settings...</p></div>`;
+  const [users, set] = await Promise.all([api.users.list(), api.settings.get()]);
+  const e = S.edit, first = !S.servers.length;
+  const dflt = { name: 'Entertainment', host: '192.168.1.25', exportPath: '/mnt/entertainment', mode: 'nfs', probe: 'client', drive: 'Z' };
+  const val = k => esc(e && e[k] !== undefined ? e[k] : (!e && first ? dflt[k] || '' : (!e && (k === 'mode' || k === 'probe') ? dflt[k] : '')));
+  const opt = (k, v, t) => `<option value="${v}" ${val(k) === v ? 'selected' : ''}>${t}</option>`;
+  const srvRows = S.servers.map(s => `<div class="row"><div class="grow"><b>${esc(s.name)}</b><br><small>${esc(s.host)}${esc(s.mode === 'smb' ? '\\' + s.share : s.exportPath || '')} &middot; ${s.mode === 'nfs' ? 'direct NFS' : s.mode === 'smb' ? 'SMB share' : 'mount ' + (s.drive ? esc(s.drive) + ':' : 'network path')}</small></div>
+    <div class="btns"><button class="btn sm" data-act="test" data-id="${s.id}">Test</button>
+    ${s.mode === 'mount' ? `<button class="btn sm" data-act="mount" data-id="${s.id}">Mount</button>` : ''}${s.mode === 'smb' ? `<button class="btn sm" data-act="connect" data-id="${s.id}" title="Sign in to the share with Windows">Connect</button>` : ''}
+    <button class="btn sm" data-act="edit" data-id="${s.id}">Edit</button><button class="btn sm danger" data-act="delsrv" data-id="${s.id}">Delete</button></div></div>`).join('') || '<div class="empty">No servers yet</div>';
+  v.innerHTML = `<div class="cols">
+  <section class="panel"><h2>Servers</h2>${srvRows}</section>
+  <section class="panel"><h2>${e && e.id ? 'Edit server' : 'Add server'}</h2><form id="sf" class="form">
+    <label>Name<input name="name" value="${val('name')}" required></label><label>Host or IP<span data-only="mount"> (optional with a drive letter)</span><input name="host" id="shost" value="${val('host')}" placeholder="192.168.1.25"></label>
+    <label class="wide">How NNES reads the library<select name="mode" id="smode">${opt('mode', 'nfs', 'Direct NFS (recommended: no mount needed)')}${opt('mode', 'mount', 'Windows NFS mount / network path')}${opt('mode', 'smb', 'SMB (Windows share, Samba)')}</select></label>
+    <label data-only="nfs mount">Export path on server<input name="exportPath" value="${val('exportPath')}" placeholder="/mnt/entertainment"></label>
+    <label data-only="smb">Share name<input name="share" value="${val('share')}" placeholder="Entertainment"></label>
+    <label data-only="smb">User name (optional, for the Connect button)<input name="smbUser" value="${val('smbUser')}" placeholder="leave empty for a share without login"></label>
+    <p class="note wide" data-only="smb">NNES reads the share through Windows. Press <b>Connect</b> in the server list to sign in; Windows remembers it. The password is never saved by NNES.</p>
+    <label>Sub-folder to scan (optional)<input name="subdir" value="${val('subdir')}" placeholder="Movies"></label>
+    <label data-only="nfs">Mapped drive (used only if Play mode is "mapped drive")<input name="playRoot" value="${val('playRoot')}" placeholder="Z:  (the drive where this share is mounted)"></label>
+    <label data-only="mount">Windows drive letter (empty = use network path)<input name="drive" value="${val('drive')}" maxlength="2" placeholder="Z"></label>
+    <p class="note wide" data-only="mount">Windows already knows the server once a drive letter is mapped, so Host/IP and export path are only needed for a network path (no drive letter) and for the Mount button.</p>
+    <label data-only="nfs">Access as user ID (UID)<input name="nfsUid" value="${val('nfsUid')}" placeholder="0"></label>
+    <label data-only="nfs">Access as group ID (GID)<input name="nfsGid" value="${val('nfsGid')}" placeholder="0"></label>
+    <p class="note wide" data-only="nfs">NFS has no passwords. The server decides by this PC's IP address (its export list) and by the user and group ID NNES claims. Leave both at 0 unless the folder is not readable by everyone; run <code>id username</code> on the server to find a user's IDs. Kerberos (sec=krb5) is not supported.</p>
+    <label class="wide">Read codecs, audio and embedded subtitles<select name="probe">${opt('probe', 'client', 'Yes, with MediaInfo (reads only the start of each file)')}${opt('probe', 'off', 'No, guess from file names')}</select></label>
+    <div class="acts wide"><button class="btn primary">Save server</button>${e ? '<button type="button" class="btn" data-act="cancel">Cancel</button>' : ''}</div></form></section>
+  <section class="panel"><h2>Users</h2>${users.map(u => `<div class="row"><div class="grow"><b>${esc(u.name)}</b> <small>${esc(u.role)}</small></div>
+    ${u.name === S.me.name ? '' : `<button class="btn sm danger" data-act="deluser" data-id="${esc(u.name)}">Delete</button>`}</div>`).join('')}
+    <form id="uf" class="form" style="margin-top:14px"><label>Username<input name="n" required></label><label>Password<input name="p" type="password" required minlength="6"></label>
+    <label>Role<select name="r"><option value="user">user (read-only)</option><option value="admin">admin</option></select></label>
+    <div class="acts" style="align-self:end;margin:0"><button class="btn primary">Add user</button></div></form></section>
+  ${appearancePanel()}
+  <section class="panel"><h2>Metadata and tools</h2><form id="gf" class="form">
+    <label class="wide">OMDb API key (free at omdbapi.com)<input name="omdbKey" type="password" value="${esc(set.omdbKey || '')}"></label>
+    <label class="wide">Daily OMDb request limit (free key: 1000)<input name="omdbLimit" inputmode="numeric" value="${esc(set.omdbLimit || 1000)}"></label>
+    <p class="note wide" id="qnote">${S.quota ? `Used today: ${S.quota.used} of ${S.quota.limit}. Counted from this app only; resets at 00:00 UTC.` : ''}</p>
+    <div class="wide toolbox"><span id="toolst">Checking for MediaInfo...</span><button type="button" class="btn sm" id="tooldl" hidden>Download MediaInfo</button></div>
+    <label class="wide">Play mode<select name="playMode"><option value="stream"${set.playMode !== 'drive' ? ' selected' : ''}>Stream over NFS through NNES (default)</option><option value="drive"${set.playMode === 'drive' ? ' selected' : ''}>Use the mapped drive set on the server (Edit server &gt; Mapped drive for Play)</option></select></label>
+    <label class="wide">Video player for the Play button (optional)<input name="playerPath" value="${esc(set.playerPath || '')}" placeholder="C:\\Program Files\\VideoLAN\\VLC\\vlc.exe"></label>
+    <div class="wide toolbox"><span id="playst">Checking for a video player...</span><button type="button" class="btn sm" id="playpick">Choose player...</button></div>
+    <label class="wide">Use a different MediaInfo.exe or ffprobe.exe (optional)<input name="probeTool" value="${esc(set.probeTool || '')}" placeholder="C:\\tools\\MediaInfo\\MediaInfo.exe"></label>
+    <div class="acts wide"><button class="btn primary">Save</button><button type="button" class="btn" data-act="clearcache">Clear poster and rating cache</button><button type="button" class="btn" data-act="clearprobe">Clear media info cache</button></div></form></section></div>`;
+  const syncMode = () => { document.querySelectorAll('[data-only]').forEach(el => { el.style.display = el.dataset.only.split(' ').includes($('#smode').value) ? '' : 'none'; }); $('#shost').required = $('#smode').value !== 'mount'; };
+  $('#smode').onchange = syncMode; syncMode();
+  const toolStatus = async () => {
+    const t = await api.tools.status().catch(x => ({ error: x.message })), el = $('#toolst'), b = $('#tooldl');
+    if (!el) return;
+    el.innerHTML = t.error ? esc(t.error) : `Media info tool: ${t.kind === 'bundled' ? 'MediaInfo (included with NNES)' : t.kind === 'custom' ? 'your own tool' : 'found on this PC'}<code class="path">${esc(t.path)}</code>`;
+    el.className = t.error ? 'bad' : 'good'; b.hidden = !t.error;
+  };
+  toolStatus();
+  api.play.status().then(p => { const el = $('#playst'); if (el) el.innerHTML = p.found ? `Play button uses: ${esc(p.name)}<code class="path">${esc(p.path)}</code>` : 'No video player found. Install VLC (free) or choose another player.'; }, () => {});
+  $('#playpick').onclick = async () => { try { const p = await api.play.choose(); if (p) { $('#playst').innerHTML = `Play button uses: ${esc(p.name)}<code class="path">${esc(p.path)}</code>`; document.querySelector('[name=playerPath]').value = p.path; } } catch (err) { toast(err.message, true); } };
+  $('#tooldl').onclick = async ev => {
+    const b = ev.target; b.disabled = true; b.textContent = 'Downloading...';
+    try { await api.tools.download(); toast('MediaInfo installed'); } catch (err) { toast(err.message, true); }
+    b.disabled = false; b.textContent = 'Download MediaInfo'; toolStatus();
+  };
+
+  $('#sf').onsubmit = async ev => {
+    ev.preventDefault(); const o = Object.fromEntries(new FormData(ev.target));
+    if (S.edit && S.edit.id) o.id = S.edit.id;
+    try {
+      const saved = await api.servers.save(o); S.servers = await api.servers.list(); S.edit = null;
+      S.sid = saved.id; ls.set('sid', S.sid); fillServerSelect(); toast('Server saved. Reading the library...');
+      go('home'); loadLib(true);       // starts right away; the Stop button cancels it
+    } catch (err) { toast(err.message, true); }
+  };
+  $('#uf').onsubmit = async ev => {
+    ev.preventDefault(); const d = new FormData(ev.target);
+    try { await api.users.add(d.get('n'), d.get('p'), d.get('r')); toast('User added'); settingsView(); } catch (err) { toast(err.message, true); }
+  };
+  $('#gf').onsubmit = async ev => {
+    ev.preventDefault(); try { await api.settings.set(Object.fromEntries(new FormData(ev.target))); toast('Settings saved'); toolStatus(); } catch (err) { toast(err.message, true); }
+  };
+  v.onclick = async ev => {
+    const tp = ev.target.closest('[data-theme-pick]'); if (tp) return applyTheme(tp.dataset.themePick, true);
+    const b = ev.target.closest('[data-act]'); if (!b) return; const id = b.dataset.id;
+    try {
+      switch (b.dataset.act) {
+        case 'edit': S.edit = S.servers.find(s => s.id === id); return settingsView();
+        case 'cancel': S.edit = null; return settingsView();
+        case 'test': { b.disabled = true; let r; try { r = await api.servers.status(id); } finally { b.disabled = false; } return toast(r.detail, !r.online); }
+        case 'connect': {
+          const srv = S.servers.find(s => s.id === id), M = openModal(`<h3>Connect to \\\\${esc(srv.host)}\\${esc(srv.share)}</h3>
+            <form id="cf" class="form"><label class="wide">User name (empty = no login)<input name="u" value="${esc(srv.smbUser || '')}" autocomplete="off"></label>
+            <label class="wide">Password<input name="p" type="password" autocomplete="off"></label>
+            <p class="note wide">The password goes straight to Windows. NNES does not keep it.</p>
+            <div class="acts wide"><button class="btn primary">Connect</button><button type="button" class="btn" id="cx">Cancel</button></div></form>`);
+          M.dlg.querySelector('#cx').onclick = M.close;
+          M.dlg.querySelector('#cf').onsubmit = async e2 => {
+            e2.preventDefault(); const d = new FormData(e2.target), btn = e2.target.querySelector('.primary'); btn.disabled = true;
+            try { await api.servers.connect(id, d.get('u'), d.get('p')); M.close(); S.servers = await api.servers.list(); toast('Connected. Press Rescan to load the library.'); }
+            catch (err) { btn.disabled = false; toast(err.message, true); }
+          };
+          return;
+        }
+        case 'mount': b.disabled = true; try { await api.servers.mount(id); } finally { b.disabled = false; } return toast('Mounted. Press Rescan to load the library.');
+        case 'delsrv': if (!confirm('Delete this server from NNES? Your files are not touched.')) return;
+          await api.servers.del(id); S.servers = await api.servers.list(); if (S.sid === id) { S.sid = S.servers[0] ? S.servers[0].id : null; S.items = []; }
+          fillServerSelect(); return settingsView();
+        case 'deluser': if (!confirm('Delete user ' + id + '?')) return; await api.users.del(id); return settingsView();
+        case 'clearcache': await api.settings.clearCache(); return toast('Cache cleared. Rescan to fetch posters and ratings again.');
+        case 'clearprobe': await api.settings.clearProbe(); return toast('Cache cleared. Rescan to read media info again.');
+      }
+    } catch (err) { b.disabled = false; toast(err.message, true); }
+  };
+}
+
+/* ---------- shared dialog ---------- */
+function openModal(html) {
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="dlg" role="dialog" aria-modal="true">${html || ''}</div>`;
+  document.body.appendChild(m);
+  const key = e => { if (e.key === 'Escape') close(); };
+  const close = () => { m.remove(); document.removeEventListener('keydown', key); };
+  document.addEventListener('keydown', key);
+  m.addEventListener('mousedown', e => { if (e.target === m) close(); });
+  return { m, dlg: m.firstChild, close, set: h => { m.firstChild.innerHTML = h; } };
+}
+
+/* ---------- title menu: details, Assist, rename, move, delete ---------- */
+const baseName = p => p.slice(p.lastIndexOf('/') + 1);
+const head = (t, x = true) => `<div class="phead"><h2>${esc(t)}</h2>${x ? '<button class="btn sm" data-do="close">Close</button>' : ''}</div>`;
+function itemMenu(id) {
+  const it = S.items.find(i => i.id === id); if (!it) return;
+  const M = openModal(), more = { state: '', msg: '' }, loc = it.loc, admin = isAdmin() && loc, w = S.perms ? S.perms.write : true;
+  let m = it.meta || {};
+  const canRename = admin && (loc.kind === 'folder' || (it.type === 'movie' && loc.vids === 1));
+  const main = () => {
+    m = it.meta || {};
+    M.set(`${head(it.title + (it.year ? ' (' + it.year + ')' : ''))}
+    <div class="menu"><div class="poster">${m.poster ? `<img referrerpolicy="no-referrer" src="${esc(m.poster)}" alt="">` : `<div class="noposter">${esc(it.title)}</div>`}</div>
+    <div>${m.plot ? `<p class="plot">${esc(m.plot)}</p>` : ''}<dl><dt>Type</dt><dd>${it.type === 'show' ? 'Series, ' + it.episodes + ' episodes' : 'Movie'}</dd>
+      <dt>Matched to</dt><dd>${m.found ? esc(m.title) + (m.year ? ' (' + m.year + ')' : '') + (m.imdbId ? ' &middot; ' + esc(m.imdbId) : '') + (m.manual ? ' &middot; chosen by hand' : m.fuzzy ? ' &middot; loose match' : '') : 'not matched'}</dd>
+      ${m.directors && m.directors.length ? `<dt>${it.type === 'show' ? 'Creator / director' : 'Director'}</dt><dd>${esc(m.directors.join(', '))}</dd>` : ''}
+      ${m.cast && m.cast.length ? `<dt>Cast</dt><dd>${esc(m.cast.join(', '))}</dd>` : ''}
+      ${m.writers && m.writers.length ? `<dt>Writer</dt><dd>${esc(m.writers.slice(0, 4).join(', '))}</dd>` : ''}
+      ${m.runtime || m.rated ? `<dt>Runtime</dt><dd>${esc([m.runtime, m.rated && 'rated ' + m.rated].filter(Boolean).join(' · '))}</dd>` : ''}
+      ${m.found && !m.full ? `<dt>Cast</dt><dd class="mut" id="morest">${more.state === 'error' ? esc(more.msg) : 'Loading cast and director...'}</dd>` : ''}
+      <dt>Size</dt><dd>${fmtSize(it.size)}</dd><dt>Video</dt><dd>${esc(it.quality || 'unknown')} ${esc(it.container)}</dd><dt>Audio</dt><dd>${it.audio.length ? esc(it.audio.join(', ')) : 'unknown'}</dd>
+      ${admin ? `<dt>${loc.kind === 'folder' ? 'Folder' : 'File'}</dt><dd>${esc(loc.path)}${loc.kind === 'folder' ? '' : loc.n > 1 ? ' (+' + (loc.n - 1) + ' more)' : ''}</dd>` : ''}</dl>
+    <div class="acts"><button class="btn primary" data-do="play">&#9654; Play</button>${m.imdbId ? `<button class="btn" data-do="imdb">Open on IMDb</button>` : ''}</div>
+    ${admin ? `<div class="acts"><button class="btn" data-do="assist">Assist</button>
+      <button class="btn" data-do="rename" ${canRename && w ? '' : 'disabled'}>Rename</button><button class="btn" data-do="move" ${w ? '' : 'disabled'}>Move</button><button class="btn danger" data-do="delete" ${w ? '' : 'disabled'}>Delete</button></div>
+      <p class="tip">${!w ? 'This server is read-only for this PC, so rename, move and delete are off.' : !canRename ? 'Rename needs the title to be a single file or to have its own folder.' : loc.kind === 'folder' ? 'Rename, move and delete act on the whole folder shown above, on the server.' : 'This title shares its folder with others, so rename, move and delete act only on its own file(s).'}</p>` : ''}
+    </div></div>`);
+  };
+  const run = async (fn, msg) => { try { await fn(); toast(msg); M.close(); loadLib(true); } catch (err) { toast(err.message, true); } };
+  const renameView = () => {
+    const folder = loc.kind === 'folder', cur = folder ? baseName(loc.path) : baseName(loc.path).replace(/\.[^.]+$/, '');
+    M.set(`${head('Rename', false)}<p class="note">${folder ? `Renames the folder <b>${esc(cur)}</b> on the server. Files inside keep their names.` : `Renames the file <b>${esc(cur)}</b> and the subtitle files that start with the same name.`}</p>
+      <form class="bar2"><label class="grow">New name<input name="n" value="${esc(cur)}" maxlength="200" autofocus></label><button class="btn primary">Rename</button><button type="button" class="btn" data-do="back">Back</button></form>`);
+    const f = M.dlg.querySelector('form'); f.querySelector('input').select();
+    f.onsubmit = e => { e.preventDefault(); run(() => api.item.rename(S.sid, id, new FormData(f).get('n')), 'Renamed. Reading the library again...'); };
+  };
+  const moveView = async (path = '') => {
+    M.set(`${head('Move to...', false)}<p class="note">Choose the folder ${loc.kind === 'folder' ? `that <b>${esc(baseName(loc.path))}</b> should be moved into` : 'for the file(s)'}. Moving inside one server disk is instant.</p><div class="loading small">${logo(4, true)}<p>Reading folders...</p></div>`);
+    let r; try { r = await api.item.dirs(S.sid, path); } catch (err) { toast(err.message, true); return main(); }
+    const parts = r.path ? r.path.split('/') : [];
+    const crumbs = ['<button data-cd="">Library root</button>', ...parts.map((p, i) => ' / <button data-cd="' + esc(parts.slice(0, i + 1).join('/')) + '">' + esc(p) + '</button>')].join('');
+    const hide = loc.kind === 'folder' ? loc.path : null;
+    const dirs = r.dirs.filter(d => hide === null || (r.path ? r.path + '/' + d : d) !== hide);
+    M.set(`${head('Move to...', false)}<p class="note">Choose the folder ${loc.kind === 'folder' ? `that <b>${esc(baseName(loc.path))}</b> should be moved into` : 'for the file(s)'}.</p>
+      <div class="crumbs">${crumbs}</div><div class="dirs">${dirs.map(d => `<button data-cd="${esc(r.path ? r.path + '/' + d : d)}">${esc(d)}</button>`).join('') || '<small>No sub-folders here</small>'}</div>
+      <div class="acts"><button class="btn primary" data-go="${esc(r.path)}">Move here (${esc(r.path || 'library root')})</button><button class="btn" data-do="back">Back</button></div>`);
+  };
+  const startPlay = async rel => {
+    try {
+      const r = await api.play.open(S.sid, id, rel);
+      if (r.started) { toast('Opening in ' + r.player + '...'); return; }
+      noPlayer(r, rel);
+    } catch (err) { toast(err.message, true); }
+  };
+  const playView = async () => {
+    let r; try { r = await api.play.files(S.sid, id); } catch (err) { return toast(err.message, true); }
+    if (r.files.length === 1) return startPlay(r.files[0].rel);
+    M.set(`${head('Play: ' + it.title, false)}<p class="note">${r.files.length} files. Choose one.</p>
+      <div class="dirs one">${r.files.map(f => `<button data-play="${esc(f.rel)}" title="${esc(f.rel)}">&#9654; ${esc(f.name)}</button>`).join('')}</div>
+      <div class="acts"><button class="btn" data-do="back">Back</button></div>`);
+  };
+  const noPlayer = (r, rel) => {
+    M.set(`${head('No video player found', false)}<p class="note">NNES plays videos in <b>VLC</b>, a free player. It was not found on this PC.</p>
+      <div class="acts"><button class="btn primary" data-do="getvlc">Get VLC</button>
+      ${isAdmin() ? '<button class="btn" data-do="choose">Choose another player...</button>' : ''}
+      ${r.mode === 'mount' ? '<button class="btn" data-do="deflt">Open with the Windows default app</button>' : ''}
+      ${r.link ? '<button class="btn" data-do="copy">Copy stream link</button>' : ''}<button class="btn" data-do="back">Back</button></div>
+      <p class="tip">${r.link ? 'The stream link works only on this PC while NNES is open. In VLC, paste it under Media &gt; Open Network Stream; most other players have a similar option.' : ''}${isAdmin() ? '' : ' An admin can also pick a different player in Settings.'}</p>`);
+    noPlayer.cur = { r, rel };
+  };
+  const delStep1 = () => {
+    const what = loc.kind === 'folder' ? `the folder <b>${esc(loc.path)}</b> and <b>everything inside it</b> (${loc.n} library file${loc.n === 1 ? '' : 's'}, ${fmtSize(it.size)})` : `<b>${loc.n} file${loc.n === 1 ? '' : 's'}</b> of this title (${fmtSize(it.size)}), starting with <b>${esc(loc.path)}</b>`;
+    M.set(`${head('Delete this title?', false)}<div class="warn"><b>Warning.</b> This will delete ${what} from the server.<br>NFS has no recycle bin. Deleted files cannot be restored.</div>
+      <div class="acts"><button class="btn" data-do="back">Cancel</button><button class="btn danger" data-do="del2">Continue</button></div>`);
+  };
+  const delStep2 = () => {
+    M.set(`${head('Last chance', false)}<div class="warn"><b>This cannot be undone.</b> Type the title exactly to confirm:<br><b>${esc(it.title)}</b></div>
+      <form class="bar2"><label class="grow">Title<input name="t" autocomplete="off" autofocus></label><button class="btn danger" disabled>Delete forever</button><button type="button" class="btn" data-do="back">Cancel</button></form>`);
+    const f = M.dlg.querySelector('form'), b = f.querySelector('.danger');
+    f.t.oninput = () => { b.disabled = f.t.value !== it.title; };
+    f.onsubmit = e => { e.preventDefault(); if (f.t.value === it.title) run(() => api.item.del(S.sid, id, f.t.value), 'Deleted. Reading the library again...'); };
+  };
+  M.dlg.addEventListener('click', e => {
+    const d = e.target.closest('[data-do]'), cd = e.target.closest('[data-cd]'), go_ = e.target.closest('[data-go]');
+    if (cd) return moveView(cd.dataset.cd);
+    const pl = e.target.closest('[data-play]'); if (pl) return startPlay(pl.dataset.play);
+    if (go_) return run(() => api.item.move(S.sid, id, go_.dataset.go), 'Moved. Reading the library again...');
+    if (!d) return;
+    ({ play: playView, getvlc: () => api.play.getVlc().catch(err => toast(err.message, true)),
+      choose: async () => { try { const p = await api.play.choose(); if (p) { toast('Player set: ' + p.name); startPlay(noPlayer.cur.rel); } } catch (err) { toast(err.message, true); } },
+      deflt: () => api.play.def(S.sid, id, noPlayer.cur.rel).catch(err => toast(err.message, true)),
+      copy: () => api.play.copy(noPlayer.cur.r.link).then(() => toast('Link copied'), err => toast(err.message, true)),
+      close: M.close, back: main, imdb: () => api.meta.imdb(m.imdbId).catch(err => toast(err.message, true)), assist: () => { M.close(); assistOpen(id); }, rename: renameView, move: () => moveView(''), delete: delStep1, del2: delStep2 })[d.dataset.do]();
+  });
+  main();
+  if (m.found && !m.full && m.imdbId) {    // cast, director and plot: one OMDb request the first time, cached after that
+    api.meta.more(S.sid, id).then(r => { if (r) it.meta = r; }, err => { more.state = 'error'; more.msg = 'Cast not loaded: ' + err.message; })
+      .then(() => { if (M.dlg.querySelector('#morest')) main(); });
+  }
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-assist],button,a,select,input')) return;
+  const c = e.target.closest('.card'); if (c) itemMenu(c.dataset.id);
+});
+
+/* ---------- Assist: pick the right title when the automatic match is wrong (admin) ---------- */
+function assistOpen(id) {
+  const it = S.items.find(i => i.id === id); if (!it) return;
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-label="Choose the right title">
+    <div class="phead"><h2>Choose the right title</h2><button class="btn sm" data-x>Close</button></div>
+    <p class="note">Files named like <b>${esc(it.title)}${it.year ? ' (' + it.year + ')' : ''}</b>. Change the search if needed, then pick the correct entry.</p>
+    <form class="bar2"><label class="grow">Title<input name="q" value="${esc(it.title)}" autofocus></label>
+      <label>Year<input name="y" value="${it.year || ''}" size="5" maxlength="4"></label>
+      <label>Type<select name="t"><option value="movie" ${it.type === 'movie' ? 'selected' : ''}>Movie</option><option value="series" ${it.type === 'show' ? 'selected' : ''}>Series</option></select></label>
+      <button class="btn primary">Search</button></form>
+    <div class="results" id="asr"></div>
+    <div class="acts"><button class="btn" data-reset>Use automatic match again</button></div></div>`;
+  document.body.appendChild(m);
+  const close = () => { m.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = e => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  const out = m.querySelector('#asr'), form = m.querySelector('form');
+  const R = { list: [], total: 0, shown: 0, page: 1, note: '' }, STEP = 3;   // show 3 suggestions at a time; the response already holds up to 10
+  const query = page => { const fd = new FormData(form); return { query: fd.get('q'), year: /^\d{4}$/.test(fd.get('y')) ? fd.get('y') : '', type: fd.get('t'), page }; };
+  const draw = () => {
+    if (!R.list.length) { out.innerHTML = `<div class="empty">${R.note === 'Too many results.' ? 'Too many results. Type a longer title.' : 'No results. Try fewer words or remove the year.'}</div>`; return; }
+    const more = R.shown < R.list.length ? `<button class="btn" data-more>Show ${Math.min(STEP, R.list.length - R.shown)} more</button>`
+      : R.list.length < R.total ? `<button class="btn" data-next title="Asks OMDb for the next page">Search more (uses 1 OMDb request)</button>` : '';
+    out.innerHTML = R.list.slice(0, R.shown).map(x => `<button class="res" data-imdb="${esc(x.imdbId)}">
+      ${x.poster ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(x.poster)}" alt="">` : '<div class="noposter">No poster</div>'}<b>${esc(x.title)}</b><small>${esc(x.year)} &middot; ${esc(x.type)}</small></button>`).join('')
+      + (more ? `<div class="morebox">${more}<small>${R.shown} of ${R.list.length}${R.total > R.list.length ? ' loaded, ' + R.total + ' found' : ''}</small></div>` : '');
+  };
+  const search = async () => {
+    out.innerHTML = `<div class="loading small">${logo(4, true)}<p>Searching OMDb...</p></div>`;
+    try { const r = await api.meta.search(query(1)); Object.assign(R, { list: r.results, total: r.total, shown: Math.min(STEP, r.results.length), page: 1, note: r.note }); draw(); }
+    catch (err) { out.innerHTML = `<div class="empty"><b>Search failed</b>${esc(err.message)}</div>`; }
+  };
+  out.addEventListener('click', async e => {
+    if (e.target.closest('[data-more]')) { R.shown = Math.min(R.list.length, R.shown + STEP); return draw(); }
+    if (e.target.closest('[data-next]')) {
+      try { const r = await api.meta.search(query(R.page + 1)); R.page++; const have = new Set(R.list.map(x => x.imdbId)); R.list.push(...r.results.filter(x => !have.has(x.imdbId))); R.shown = Math.min(R.list.length, R.shown + STEP); draw(); }
+      catch (err) { toast(err.message, true); }
+    }
+  });
+  form.onsubmit = e => { e.preventDefault(); search(); };
+  m.onclick = async e => {
+    if (e.target === m || e.target.closest('[data-x]')) return close();
+    const r = e.target.closest('[data-imdb]'), rs = e.target.closest('[data-reset]');
+    try {
+      if (r) { const meta = await api.meta.assign(S.sid, id, r.dataset.imdb); it.meta = meta; toast(`Matched to ${meta.title}${meta.year ? ' (' + meta.year + ')' : ''}`); close(); refreshView(); }
+      else if (rs) { await api.meta.reset(S.sid, id); it.meta = null; toast('Back to the automatic match'); close(); refreshView(); }
+    } catch (err) { toast(err.message, true); }
+  };
+  search();
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-assist]'); if (b) assistOpen(b.dataset.assist); });
+document.addEventListener('click', e => { const b = e.target.closest('[data-export]'); if (b) doExport(b.dataset.export); });
+
+/* ---------- live updates from the backend ---------- */
+let t = null;
+function refreshView() { if (S.view === 'library' && $('#grid')) drawGrid(); else if (S.view === 'home' && !S.scanning) homeView(); }
+const later = () => { clearTimeout(t); t = setTimeout(refreshView, 400); };
+api.onMeta(d => { if (d.sid !== S.sid) return; const it = S.items.find(i => i.id === d.id); if (it) it.meta = d.meta; later(); });
+api.onMetaQuota(q => { const was = S.quota && S.quota.state; S.quota = { ...S.quota, ...q }; renderQuota(); if (q.state && q.state !== 'ok' && was !== q.state) { S.act.meta = null; renderAct(); toast(q.state === 'exhausted' ? 'OMDb daily limit reached. Poster loading paused until tomorrow.' : 'OMDb limit almost reached. Poster loading paused.', true); later(); } });
+api.onMetaProgress(p => { if (p.sid !== S.sid) return; S.act.meta = !p.paused && p.done < p.total ? p : null; renderAct(); if (!S.act.meta) later(); });
+api.onProbe(d => { if (d.sid !== S.sid) return; const it = S.items.find(i => i.id === d.id); if (it && d.info) Object.assign(it, d.info); later(); });
+api.onProbeProgress(p => { if (p.sid !== S.sid) return; S.act.probe = p.done < p.total ? p : null; renderAct(); });
+api.onMetaError(m => { S.act.meta = null; renderAct(); toast('Metadata: ' + m, true); });
+api.onProbeError(m => { S.act.probe = null; renderAct(); toast('Media info: ' + m, true); });
+document.addEventListener('error', e => {
+  if (e.target.tagName === 'IMG' && e.target.closest('.poster')) {
+    const d = document.createElement('div'); d.className = 'noposter'; d.textContent = e.target.closest('.card').querySelector('h3').title; e.target.replaceWith(d);
+  }
+}, true);
+
+boot();

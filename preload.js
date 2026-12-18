@@ -1,0 +1,58 @@
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+
+const call = (ch, ...a) => ipcRenderer.invoke(ch, ...a).then(r => {
+  if (!r.ok) throw new Error(r.error);
+  return r.data;
+});
+const on = ch => cb => ipcRenderer.on(ch, (_e, d) => cb(d));
+
+contextBridge.exposeInMainWorld('api', {
+  status: () => call('auth:status'),
+  setup: (u, p) => call('auth:setup', u, p),
+  login: (u, p) => call('auth:login', u, p),
+  logout: () => call('auth:logout'),
+  users: {
+    list: () => call('users:list'),
+    add: (n, p, r) => call('users:add', n, p, r),
+    del: n => call('users:del', n)
+  },
+  servers: {
+    list: () => call('servers:list'),
+    save: s => call('servers:save', s),
+    del: id => call('servers:del', id),
+    mount: id => call('servers:mount', id),
+    connect: (id, user, pw) => call('servers:connect', id, user, pw),
+    status: id => call('servers:status', id)
+  },
+  settings: {
+    get: () => call('settings:get'),
+    set: s => call('settings:set', s),
+    clearCache: () => call('settings:clearCache'),
+    clearProbe: () => call('settings:clearProbe')
+  },
+  tools: { status: () => call('tools:status'), download: () => call('tools:download') },
+  meta: {
+    search: a => call('meta:search', a),
+    assign: (sid, id, imdbId) => call('meta:assign', sid, id, imdbId),
+    reset: (sid, id) => call('meta:reset', sid, id),
+    more: (sid, id) => call('meta:more', sid, id),
+    imdb: id => call('meta:imdb', id),
+    quota: () => call('meta:quota')
+  },
+  disk: { get: id => call('disk:get', id) },
+  exportLib: (kind, text) => call('export:save', kind, text),
+  play: {
+    status: () => call('play:status'), files: (sid, id) => call('play:files', sid, id), open: (sid, id, rel) => call('play:open', sid, id, rel),
+    def: (sid, id, rel) => call('play:default', sid, id, rel), choose: () => call('play:choose'), copy: t => call('play:copy', t), getVlc: () => call('play:getvlc')
+  },
+  item: {
+    dirs: (sid, rel) => call('item:dirs', sid, rel),
+    rename: (sid, id, name) => call('item:rename', sid, id, name),
+    move: (sid, id, dest) => call('item:move', sid, id, dest),
+    del: (sid, id, title) => call('item:delete', sid, id, title)
+  },
+  lib: { scan: (id, force) => call('lib:scan', id, !!force), cancel: id => call('lib:cancel', id) },
+  onMeta: on('meta'), onMetaError: on('meta-error'), onMetaProgress: on('meta-progress'), onMetaQuota: on('meta-quota'),
+  onProbe: on('probe'), onProbeProgress: on('probe-progress'), onProbeError: on('probe-error')
+});

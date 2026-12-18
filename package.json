@@ -1,0 +1,46 @@
+{
+  "name": "nnes",
+  "productName": "NNES",
+  "version": "1.7.0",
+  "description": "Nether NFS Entertainment System - NFS media library explorer",
+  "main": "main.js",
+  "scripts": {
+    "fetch-tools": "node scripts/fetch-mediainfo.js",
+    "prestart": "node scripts/fetch-mediainfo.js",
+    "start": "electron .",
+    "dist": "node scripts/fetch-mediainfo.js && electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "hr.nnes.app",
+    "productName": "NNES",
+    "files": [
+      "build/icon.png",
+      "main.js",
+      "media.js",
+      "nfs.js",
+      "omdb.js",
+      "preload.js",
+      "renderer/**",
+      "scanner.js",
+      "stream.js",
+      "tools.js"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/mediainfo",
+        "to": "mediainfo"
+      }
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "NNES-${version}.exe"
+    }
+  }
+}

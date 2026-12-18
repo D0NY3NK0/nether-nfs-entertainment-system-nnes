@@ -1,0 +1,78 @@
+# NNES - Nether NFS Entertainment System (v1.4)
+
+Windows desktop explorer for an NFS media library. Nether-themed, with login, roles (admin / user), multiple servers, filters, posters, IMDb and Rotten Tomatoes scores, real video/audio codecs, subtitle flags and genre colours.
+
+## Build the .exe (Windows)
+Double-click `build.bat`. It needs Node.js and internet, and produces `dist\NNES-1.7.0.exe` (portable, with MediaInfo inside).
+
+## Run from source
+```
+npm install
+npm start          # fetches MediaInfo first (needs internet), then launches
+npm run dist       # builds a portable Windows .exe with MediaInfo included
+```
+First launch asks you to create the admin account.
+
+## Connecting to the server
+**Direct NFS (default)** - NNES talks NFSv3 itself. Nothing to mount, no admin rights, no SSH.
+- NFS has no passwords. The server decides by your PC's IP (the export list) and by the UID/GID NNES claims. Leave both at 0 unless the files are not world-readable; `id username` on the server shows a user's IDs.
+- The export needs `insecure` (yours has it), because NNES uses an unprivileged port.
+- Kerberos exports (`sec=krb5`) are not supported; NNES says so clearly.
+
+**Windows mount** - alternative that uses Windows "Client for NFS" (drive letter or UNC path).
+
+## Codec detection
+NNES reads only the start of each file (or the MP4 header) over NFS and runs **MediaInfo** on that, so no whole files are downloaded. Results are cached.
+MediaInfo CLI is BSD-2-Clause licensed and is bundled in the built app (keep its licence file next to the exe). If it is missing, Settings has a "Download MediaInfo" button. ffprobe is used only if found on PATH or set manually (FFmpeg is LGPL/GPL, so it is not bundled).
+
+## Assist
+Wrong poster or title (e.g. "300")? As admin, press **Assist** on the card, search OMDb, click the right entry. The choice is saved and survives rescans. Each search or pick uses OMDb requests (1000/day free).
+
+## Data
+Stored in your user profile: users, servers, metadata cache (poster URLs, not images), probe cache, Assist overrides.
+
+## Title menu (click a title)
+Details, Assist, and for admins: Rename, Move, Delete (two warnings, then type the title). These act on the title's own folder, or only on its own file(s) when the folder is shared. They need write access: the header badge shows READ + WRITE or READ ONLY, read from the server (NFS ACCESS). With root_squash, set a UID/GID that may write. Deleting is permanent (no recycle bin on NFS).
+
+## Themes
+Nether, Overworld (light), End, Warden. Pick them in Settings (read-only users see just this Appearance panel).
+
+## OMDb daily limit
+NNES counts every OMDb request (header chip `OMDb used/limit`, resets 00:00 UTC; set your own limit in Settings). Automatic loading pauses when 25 requests are left, so Assist keeps working; if OMDb itself refuses, loading stops until the next day and the rest loads on the next Rescan. Titles that already have data are never requested again. One title costs at most 6 requests. Assist suggestions are shown 3 at a time.
+
+## Title details
+Clicking a title shows plot, director, cast, writers and runtime. Fresh lookups already include them; for titles loaded earlier, NNES fetches them once when you open the title (1 OMDb request, then cached).
+
+
+## Play button (v1.5)
+
+Click a title, then **Play**. Movies start straight away; for a series you pick the episode.
+
+- **Direct NFS servers:** NNES reads the file over NFS itself and hands your player a private link on `127.0.0.1`
+  (only reachable from this PC, random per play, restricted to files of that title). Seeking works. VLC's own NFS plugin and a
+  Windows NFS client are not needed, so any player that can open a URL works.
+- **Windows mount servers:** the player opens the file on the mapped drive.
+- **Player:** VLC is found automatically. Admins can pick another player in Settings > Video player. External subtitle files of the title are passed to VLC.
+- **No player installed:** NNES says so and offers *Get VLC*, *Copy stream link* (paste it into any player's "Open network stream"),
+  *Choose another player* (admins) and, for mount servers, *Open with the Windows default app*.
+
+**Play troubleshooting.** If your player cannot open the stream link, edit the server and set *Play mode* to *mapped drive* in Settings and fill in *Mapped drive* on the server (for example `Z:`, the drive
+where the same share is mounted in Windows). With that mode Play opens the file from that drive, exactly like double-clicking it in Explorer.
+The stream server writes a small log to `stream.log` in NNES's data folder (`%APPDATA%\NNES`).
+
+## Free space and export (v1.6)
+
+- **Free space:** a small bar in the header shows how much room is left on the server (NFS FSSTAT, or the drive in mount mode). It turns red under 10% free.
+  Some servers cannot report it; the bar is then hidden.
+- **Export CSV / HTML:** buttons next to the title count in the Library. They export exactly the titles the current filters show.
+  CSV opens in Excel with correct accents. HTML is a single themed page with a filter box and sortable columns, easy to share.
+  Both are available to every role, because they only contain what the person can already see.
+
+## SMB shares (v1.7)
+
+Besides direct NFS, a server can be an **SMB share** (Samba or a Windows share). NNES reads it through Windows' own SMB client, so
+everything works the same: library, probing, rename/move/delete, free space, export and Play (the player opens the file from `\\host\share`).
+
+Add a server, choose *SMB (Windows share, Samba)* and fill in host, share name and an optional sub-folder. Press **Connect** in the server list to sign in
+(user name and password go straight to Windows' `net use`; NNES never stores the password, and Windows remembers the connection). For a share without login, leave
+the user empty. If Windows says it already has a connection to that server with other credentials, run `net use \\host\share /delete` once and connect again.
