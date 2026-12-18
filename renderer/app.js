@@ -141,7 +141,7 @@ async function startApp() {
 function shell() {
   $('#root').innerHTML = `<header class="top">
     <div class="brand">${logo(4)}<div><b>NNES</b><small>Nether NFS Entertainment System</small></div></div>
-    <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="settings">Settings</button></nav>
+    <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="cleanup">Cleanup</button><button class="btn" data-v="settings">Settings</button></nav>
     <div class="right"><div class="act" id="act" hidden>${logo(2, true)}<span id="actt"></span><button class="btn sm" id="stop" title="Stop reading and loading">Stop</button></div><span id="quota"></span><span id="disk"></span><span id="perm"></span><select id="srv" aria-label="Server"></select><button class="btn" id="rescan">Rescan</button>
     <span class="who">${esc(S.me.name)}<em>${esc(S.me.role)}</em></span><button class="btn" id="out">Log out</button></div></header><main id="view"></main>`;
   document.querySelectorAll('nav [data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
@@ -172,7 +172,7 @@ function render() {
   if (S.scanning) { v.innerHTML = `<div class="loading">${logo(8, true)}<p>Reading the library over NFS...</p><small>Large libraries can take a moment.</small><p><button class="btn" data-stop>Stop scan</button></p></div>`; return; }
   if (S.note && !S.items.length) { v.innerHTML = `<div class="panel empty"><b>${esc(S.note)}</b>Press Rescan to read the server again.</div>`; return; }
   if (S.err) { v.innerHTML = `<div class="panel empty"><b>Cannot read this server</b>${esc(S.err)}</div>`; return; }
-  S.view === 'home' ? homeView() : libraryView();
+  S.view === 'home' ? homeView() : S.view === 'cleanup' ? cleanupView() : libraryView();
 }
 async function loadLib(force) {
   const sid = S.sid; S.scanning = true; S.err = null; S.note = null; S.act = { scan: true, meta: null, probe: null }; renderAct(); render();
@@ -204,6 +204,57 @@ function quotaBanner() {
   return `<div class="warn qb"><b>${q.state === 'exhausted' ? 'OMDb daily limit reached' : 'OMDb limit almost reached'} (${q.used}/${q.limit}).</b> ${waiting ? waiting + ' titles still have no poster or score. ' : ''}NNES stopped asking and will load the rest on the next Rescan after ${resetAt()} (00:00 UTC), ${q.state === 'exhausted' ? 'Assist is off until then' : 'the last requests are kept for Assist'}. Titles that already have data are not requested again.</div>`;
 }
 function accessWord(p) { return !p ? 'Unknown' : p.write ? 'Read + write' : p.read ? 'Read only' : 'No access'; }
+/* ---------- cleanup report: duplicates, missing subtitles, biggest, low quality ---------- */
+const QRANK = { '4K': 4, '1080p': 3, '720p': 2, 'SD': 1 };
+const dupKey = it => { const m = it.meta; return it.type + '|' + (m && m.found && !m.fuzzy && m.imdbId ? m.imdbId : it.title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/^the /, '').replace(/[^a-z0-9]+/g, '') + '|' + (it.year || '')); };
+const better = (a, b) => (QRANK[b.quality] || 0) - (QRANK[a.quality] || 0) || b.size - a.size;      // sort: best version first
+function findDuplicates() {
+  const g = new Map();
+  for (const it of S.items) { const k = dupKey(it); (g.get(k) || g.set(k, []).get(k)).push(it); }
+  return [...g.values()].filter(x => x.length > 1).map(x => x.sort(better)).sort((a, b) => b.slice(1).reduce((s, i) => s + i.size, 0) - a.slice(1).reduce((s, i) => s + i.size, 0));
+}
+S.cl = S.cl || { subs: 'none', big: 'all', more: {} };
+function clRow(it, note) {
+  const m = it.meta || {}, loc = it.loc ? it.loc.path : '';
+  return `<tr data-open="${it.id}" title="Click to open this title"><td class="t"><b>${esc(it.title)}</b> <small>${it.year || ''}</small> <span class="type ${it.type === 'show' ? 'series' : 'movie'}">${it.type === 'show' ? 'SERIES' : 'MOVIE'}</span>${loc ? `<br><small class="path">${esc(loc)}</small>` : ''}${note ? `<br><small>${note}</small>` : ''}</td>
+    <td>${it.quality ? `<span class="badge q${it.quality}">${it.quality}</span>` : ''}<span class="badge cont">${esc(it.container || '')}</span></td>
+    <td>${(it.audio || []).map(audioBadge).join('')}</td><td class="num">${fmtSize(it.size)}${it.type === 'show' ? `<br><small>${it.episodes} ep</small>` : ''}</td><td>${flags(it.subs)}</td></tr>`;
+}
+const clTable = rows => `<table class="cltbl"><thead><tr><th>Title</th><th>Quality</th><th>Audio</th><th>Size</th><th>Subs</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+function clSection(key, title, sub, rows, extra = '') {
+  const open = S.cl.more[key], shown = open ? rows : rows.slice(0, 15);
+  return `<section class="panel"><h2>${title} <small>${rows.length}</small></h2><p class="note">${sub}</p>${extra}${rows.length ? clTable(shown) : '<div class="empty">Nothing here. Nice and tidy.</div>'}
+    ${rows.length > 15 ? `<button class="btn sm" data-clmore="${key}">${open ? 'Show less' : 'Show all ' + rows.length}</button>` : ''}</section>`;
+}
+function cleanupView() {
+  const v = $('#view'); if (!v) return;
+  const dups = findDuplicates(), reclaim = dups.reduce((s, g) => s + g.slice(1).reduce((x, i) => x + i.size, 0), 0);
+  const f = S.cl.subs, noSub = S.items.filter(i => f === 'none' ? !i.subs.length : f === 'gb' ? !i.subs.includes('gb') : !i.subs.includes('hr')).sort((a, b) => b.size - a.size);
+  const big = S.items.filter(i => S.cl.big === 'all' || i.type === S.cl.big).sort((a, b) => b.size - a.size).slice(0, 25);
+  const low = S.items.filter(i => i.quality === 'SD' || i.quality === '720p').sort((a, b) => (QRANK[a.quality] || 0) - (QRANK[b.quality] || 0) || b.size - a.size);
+  const total = S.items.reduce((s, i) => s + i.size, 0);
+  const dupRows = dups.map(g => `<tbody class="grp">${g.map((it, i) => clRow(it, i === 0 ? '<b class="keep">Best version</b>' : 'Could be removed (' + fmtSize(it.size) + ')')).join('')}</tbody>`);
+  v.innerHTML = `<div class="tiles">
+    <div class="tile"><b>${dups.length}</b><span>titles with more than one version</span></div>
+    <div class="tile"><b>${fmtSize(reclaim)}</b><span>could be freed by removing the lesser versions</span></div>
+    <div class="tile"><b>${S.items.filter(i => !i.subs.length).length}</b><span>titles without any subtitles</span></div>
+    <div class="tile"><b>${low.length}</b><span>titles below Full HD</span></div>
+    <div class="tile"><b>${fmtSize(total)}</b><span>whole library</span></div></div>
+  <p class="note">This report only lists candidates; nothing is changed until you open a title and use its rename, move or delete button.${isAdmin() ? '' : ' Only admins can change files.'}</p>
+  <section class="panel"><h2>Duplicates <small>${dups.length}</small></h2><p class="note">The same title and year found more than once, for example as 720p and 1080p. The best version is the highest resolution, then the biggest file. Check audio and subtitles before deleting: the smaller copy may be the one with the language you need.</p>
+    ${dups.length ? `<table class="cltbl"><thead><tr><th>Title</th><th>Quality</th><th>Audio</th><th>Size</th><th>Subs</th></tr></thead>${(S.cl.more.dups ? dupRows : dupRows.slice(0, 10)).join('')}</table>${dups.length > 10 ? `<button class="btn sm" data-clmore="dups">${S.cl.more.dups ? 'Show less' : 'Show all ' + dups.length}</button>` : ''}` : '<div class="empty">No duplicates found. Nice and tidy.</div>'}</section>
+  ${clSection('subs', 'Missing subtitles', 'Biggest first. These titles are the ones a subtitle finder would work on.', noSub.map(i => clRow(i)),
+    `<label class="inl">Show titles with <select data-clsel="subs"><option value="none"${f === 'none' ? ' selected' : ''}>no subtitles at all</option><option value="gb"${f === 'gb' ? ' selected' : ''}>no English subtitles</option><option value="hr"${f === 'hr' ? ' selected' : ''}>no Croatian subtitles</option></select></label>`)}
+  ${clSection('big', 'Biggest titles', 'The 25 titles that take the most room.', big.map(i => clRow(i)),
+    `<label class="inl">Show <select data-clsel="big"><option value="all"${S.cl.big === 'all' ? ' selected' : ''}>movies and series</option><option value="movie"${S.cl.big === 'movie' ? ' selected' : ''}>movies only</option><option value="show"${S.cl.big === 'show' ? ' selected' : ''}>series only</option></select></label>`)}
+  ${clSection('low', 'Below Full HD', 'SD and 720p titles, worst first. Candidates for an upgrade. Titles without a detected quality are not listed.', low.map(i => clRow(i)))}`;
+}
+document.addEventListener('click', e => {
+  const o = e.target.closest('[data-open]'); if (o && S.view === 'cleanup') return itemMenu(o.dataset.open);
+  const mo = e.target.closest('[data-clmore]'); if (mo) { S.cl.more[mo.dataset.clmore] = !S.cl.more[mo.dataset.clmore]; cleanupView(); }
+});
+document.addEventListener('change', e => { const s = e.target.closest('[data-clsel]'); if (s) { S.cl[s.dataset.clsel] = s.value; cleanupView(); } });
+
 /* ---------- free space ---------- */
 async function loadDisk(sid) {
   S.disk = null; renderDisk();
@@ -623,7 +674,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-expo
 
 /* ---------- live updates from the backend ---------- */
 let t = null;
-function refreshView() { if (S.view === 'library' && $('#grid')) drawGrid(); else if (S.view === 'home' && !S.scanning) homeView(); }
+function refreshView() { if (S.view === 'library' && $('#grid')) drawGrid(); else if (S.view === 'home' && !S.scanning) homeView(); else if (S.view === 'cleanup' && !S.scanning) cleanupView(); }
 const later = () => { clearTimeout(t); t = setTimeout(refreshView, 400); };
 api.onMeta(d => { if (d.sid !== S.sid) return; const it = S.items.find(i => i.id === d.id); if (it) it.meta = d.meta; later(); });
 api.onMetaQuota(q => { const was = S.quota && S.quota.state; S.quota = { ...S.quota, ...q }; renderQuota(); if (q.state && q.state !== 'ok' && was !== q.state) { S.act.meta = null; renderAct(); toast(q.state === 'exhausted' ? 'OMDb daily limit reached. Poster loading paused until tomorrow.' : 'OMDb limit almost reached. Poster loading paused.', true); later(); } });

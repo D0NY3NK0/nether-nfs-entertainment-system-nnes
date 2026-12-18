@@ -256,3 +256,10 @@ main{padding-top:0}.bar{margin-top:0}
 .disk b{position:relative;display:block;padding:0 8px;font-size:11px;line-height:18px;color:#fff;text-shadow:1px 1px #000;white-space:nowrap}
 .xport{margin-left:10px;display:inline-flex;gap:6px}
 .dlg h3{margin:0 0 12px}
+
+.cltbl{width:100%;border-collapse:collapse}.cltbl th{text-align:left;font-size:11px;color:var(--muted,#b99);padding:4px 8px;border-bottom:2px solid var(--line)}
+.cltbl td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}.cltbl td.t{width:42%}.cltbl td.num{white-space:nowrap}
+.cltbl tr[data-open]{cursor:pointer}.cltbl tr[data-open]:hover td{background:rgba(255,255,255,.06)}
+.cltbl tbody.grp{display:table-row-group}.cltbl tbody.grp+tbody.grp td{border-top:3px solid var(--line)}
+.keep{color:#6fdc6f}.inl{display:inline-block;margin:0 0 10px;font-size:12px}.inl select{margin-left:6px}
+.cltbl .type{font-size:9px;padding:1px 4px;margin-left:4px;vertical-align:middle;position:static}

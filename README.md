@@ -3,7 +3,7 @@
 Windows desktop explorer for an NFS media library. Nether-themed, with login, roles (admin / user), multiple servers, filters, posters, IMDb and Rotten Tomatoes scores, real video/audio codecs, subtitle flags and genre colours.
 
 ## Build the .exe (Windows)
-Double-click `build.bat`. It needs Node.js and internet, and produces `dist\NNES-1.7.0.exe` (portable, with MediaInfo inside).
+Double-click `build.bat`. It needs Node.js and internet, and produces `dist\NNES-1.8.0.exe` (portable, with MediaInfo inside).
 
 ## Run from source
 ```
@@ -76,3 +76,13 @@ everything works the same: library, probing, rename/move/delete, free space, exp
 Add a server, choose *SMB (Windows share, Samba)* and fill in host, share name and an optional sub-folder. Press **Connect** in the server list to sign in
 (user name and password go straight to Windows' `net use`; NNES never stores the password, and Windows remembers the connection). For a share without login, leave
 the user empty. If Windows says it already has a connection to that server with other credentials, run `net use \\host\share /delete` once and connect again.
+
+## Cleanup report (v1.8)
+
+The **Cleanup** tab lists candidates; it never changes anything by itself. Click a row to open the title menu, where admins can rename, move or delete.
+
+- **Duplicates:** the same title and year more than once (for example 720p and 1080p). Matches by IMDb id when the match is confident, otherwise by name and year.
+  The best version is the highest resolution, then the biggest file. The tile shows how much space removing the lesser versions would free.
+- **Missing subtitles:** no subtitles at all, no English, or no Croatian. Biggest first. This is the list a future subtitle finder will work from.
+- **Biggest titles:** the 25 largest (movies, series or both).
+- **Below Full HD:** SD and 720p titles, for upgrades. Titles with no detected quality are not listed.
