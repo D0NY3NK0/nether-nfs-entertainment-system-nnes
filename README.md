@@ -3,7 +3,7 @@
 Windows desktop explorer for an NFS media library. Nether-themed, with login, roles (admin / user), multiple servers, filters, posters, IMDb and Rotten Tomatoes scores, real video/audio codecs, subtitle flags and genre colours.
 
 ## Build the .exe (Windows)
-Double-click `build.bat`. It needs Node.js and internet, and produces `dist\NNES-1.9.2.exe` (portable, with MediaInfo inside).
+Double-click `build.bat`. It needs Node.js and internet, and produces `dist\NNES-1.9.3.exe` (portable, with MediaInfo inside).
 
 ## Run from source
 ```

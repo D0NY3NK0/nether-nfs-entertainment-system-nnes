@@ -13,7 +13,15 @@ function rawRequest(method, url, { headers = {}, body } = {}, hops = 0) {
     const u = new URL(url), mod = u.protocol === 'http:' ? http : https;
     const req = mod.request(u, { method, headers, timeout: 25000 }, res => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && hops < 3) {
-        res.resume(); return resolve(rawRequest('GET', new URL(res.headers.location, u).toString(), { headers: { 'User-Agent': headers['User-Agent'] } }, hops + 1));
+        res.resume();
+        const to = new URL(res.headers.location, u);
+        // Same server (for example the API normalising the query string): repeat the request WITH its headers, or the key goes missing and
+        // the API answers 403. Another server (the download link): plain GET with only the User-Agent, so the key never leaves OpenSubtitles.
+        if (to.host === u.host) {
+          const keep = [307, 308].includes(res.statusCode) || method === 'GET';
+          return resolve(rawRequest(keep ? method : 'GET', to.toString(), keep ? { headers, body } : { headers: Object.fromEntries(Object.entries(headers).filter(([k]) => !/^content-/i.test(k))) }, hops + 1));
+        }
+        return resolve(rawRequest('GET', to.toString(), { headers: { 'User-Agent': headers['User-Agent'] } }, hops + 1));
       }
       const c = []; res.on('data', d => c.push(d));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(c) }));
@@ -79,13 +87,13 @@ function decodeSub(buf) {
 
 function make({ apiKey, version = '1', base = 'https://api.opensubtitles.com', request = rawRequest, gap = 300, log = () => {} }) {
   const UA = 'NNES v' + version;
-  let host = base, last = 0;
+  let host = base, last = 0, lastUrl = '';
   const hdr = (token, json) => ({ 'Api-Key': apiKey, 'User-Agent': UA, Accept: 'application/json', ...(json ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}) });
   const pace = async () => { const w = last + gap - Date.now(); if (w > 0) await new Promise(r => setTimeout(r, w)); last = Date.now(); };   // the API allows 40 requests per 10 s
   const json = r => { try { return JSON.parse(r.body.toString('utf8')); } catch { return {}; } };
   function fail(r, what) {
     const j = json(r), msg = j.message || j.error || '';
-    log(`${what}: HTTP ${r.status} ${r.body.toString('utf8').slice(0, 300).replace(/\s+/g, ' ')}`);       // the API key is never logged
+    log(`${what}: HTTP ${r.status} ${r.body.toString('utf8').slice(0, 300).replace(/\s+/g, ' ')} | request: ${lastUrl}`);       // the URL and reply only; headers (the API key) are never logged
     if (r.status === 401) return new OsError('OpenSubtitles refused the login or API key' + (msg ? ': ' + msg : ''), 'auth');
     if (r.status === 403) return new OsError(`OpenSubtitles did not recognise the API key during ${what} (HTTP 403${msg ? ': ' + msg : ''}). The Api-Key header must hold the key of your consumer (opensubtitles.com/consumers), not your password or login token. Press Test in Settings to compare the key's length and first and last characters.`, 'auth');
     if (r.status === 406) return new OsError('OpenSubtitles daily download limit reached' + (msg ? ' (' + msg + ')' : ''), 'quota', { resetAt: j.reset_time_utc || null, remaining: 0 });
@@ -107,7 +115,8 @@ function make({ apiKey, version = '1', base = 'https://api.opensubtitles.com', r
     async check(token) {
       await pace();
       // a real (free) search: the info endpoints do not check the key, so they would say "fine" for a wrong key
-      const r = await request('GET', host + '/api/v1/subtitles?imdb_id=133093&languages=en', { headers: hdr(null) });
+      lastUrl = '/api/v1/subtitles?imdb_id=133093&languages=en';
+      const r = await request('GET', host + lastUrl, { headers: hdr(null) });
       if (r.status !== 200) throw fail(r, 'the API key check');
       let user = null;
       if (token) {
@@ -123,8 +132,9 @@ function make({ apiKey, version = '1', base = 'https://api.opensubtitles.com', r
     // params: imdb_id (digits), query, year, type, parent_imdb_id, season_number, episode_number, moviehash, languages
     async search(params, token) {
       await pace();
-      const q = Object.keys(params).filter(k => params[k] !== undefined && params[k] !== null && params[k] !== '').sort().map(k => encodeURIComponent(k) + '=' + encodeURIComponent(String(params[k]).toLowerCase())).join('&');
-      const r = await request('GET', host + '/api/v1/subtitles?' + q, { headers: hdr(token) });
+      const q = Object.keys(params).filter(k => params[k] !== undefined && params[k] !== null && params[k] !== '').sort().map(k => encodeURIComponent(k) + '=' + encodeURIComponent(String(params[k]).toLowerCase()).replace(/%2C/gi, ',')).join('&');     // commas stay literal, as the API's own examples show
+      lastUrl = '/api/v1/subtitles?' + q;
+      const r = await request('GET', host + lastUrl, { headers: hdr(token) });
       if (r.status !== 200) throw fail(r, 'search');
       return (json(r).data || []).map(d => {
         const a = d.attributes || {}, f = (a.files || [])[0] || {};
@@ -136,6 +146,7 @@ function make({ apiKey, version = '1', base = 'https://api.opensubtitles.com', r
     // one download = one unit of quota. Returns { data: Buffer, fileName, remaining, resetAt }
     async download(fileId, token) {
       await pace();
+      lastUrl = '/api/v1/download';
       const r = await request('POST', host + '/api/v1/download', { headers: hdr(token, true), body: JSON.stringify({ file_id: +fileId, sub_format: 'srt' }) });
       if (r.status !== 200) throw fail(r, 'download');
       const j = json(r); if (!j.link) throw new OsError('OpenSubtitles gave no download link' + (j.message ? ': ' + j.message : ''), 'http');
@@ -146,4 +157,4 @@ function make({ apiKey, version = '1', base = 'https://api.opensubtitles.com', r
     }
   };
 }
-module.exports = { make, movieHash, epOf, rank, decodeSub, similarity, OsError, LANGS };
+module.exports = { rawRequest, make, movieHash, epOf, rank, decodeSub, similarity, OsError, LANGS };
