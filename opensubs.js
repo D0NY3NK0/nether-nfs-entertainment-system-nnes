@@ -87,7 +87,7 @@ function make({ apiKey, version = '1', base = 'https://api.opensubtitles.com', r
     const j = json(r), msg = j.message || j.error || '';
     log(`${what}: HTTP ${r.status} ${r.body.toString('utf8').slice(0, 300).replace(/\s+/g, ' ')}`);       // the API key is never logged
     if (r.status === 401) return new OsError('OpenSubtitles refused the login or API key' + (msg ? ': ' + msg : ''), 'auth');
-    if (r.status === 403) return new OsError(`OpenSubtitles rejected the request during ${what} (HTTP 403${msg ? ': ' + msg : ''}). Use Test in Settings to check the API key; also check that no VPN or proxy is in the way.`, 'auth');
+    if (r.status === 403) return new OsError(`OpenSubtitles did not recognise the API key during ${what} (HTTP 403${msg ? ': ' + msg : ''}). The Api-Key header must hold the key of your consumer (opensubtitles.com/consumers), not your password or login token. Press Test in Settings to compare the key's length and first and last characters.`, 'auth');
     if (r.status === 406) return new OsError('OpenSubtitles daily download limit reached' + (msg ? ' (' + msg + ')' : ''), 'quota', { resetAt: j.reset_time_utc || null, remaining: 0 });
     if (r.status === 429) return new OsError('OpenSubtitles asked us to slow down. Try again in a minute.', 'rate');
     return new OsError(`OpenSubtitles ${what} failed (HTTP ${r.status}${msg ? ': ' + msg : ''})`, 'http');
@@ -106,7 +106,8 @@ function make({ apiKey, version = '1', base = 'https://api.opensubtitles.com', r
     // Free checks, no download quota: is the API key accepted, and (with a login token) what does the account allow?
     async check(token) {
       await pace();
-      const r = await request('GET', host + '/api/v1/infos/languages', { headers: hdr(null) });
+      // a real (free) search: the info endpoints do not check the key, so they would say "fine" for a wrong key
+      const r = await request('GET', host + '/api/v1/subtitles?imdb_id=133093&languages=en', { headers: hdr(null) });
       if (r.status !== 200) throw fail(r, 'the API key check');
       let user = null;
       if (token) {

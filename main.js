@@ -165,10 +165,12 @@ H('servers:mount', 'admin', id => new Promise((res, rej) => {
     e ? rej(new Error(String(err || out || e.message).trim() || 'Mount failed. Is "Client for NFS" enabled?')) : res(true));
 }));
 H('settings:get', 'admin', () => { const { osToken, osPassEnc, ...rest } = rd('settings.json', {}); return rest; });     // login secrets never go to the window
+// a pasted key often carries quotes, spaces, a line break, an invisible character or the header name; none of those belong in it
+const cleanKey = k => String(k || '').replace(/["'`]/g, '').replace(/^\s*api-?key\s*[:=]/i, '').replace(/[\s\u200b-\u200f\u2060\ufeff]/g, '');
 H('settings:set', 'admin', s => {
   const old = rd('settings.json', {}), osUser = String(s.osUser || '').trim();
   const next = { ...old, omdbKey: String(s.omdbKey || '').trim(), probeTool: String(s.probeTool || '').trim(), omdbLimit: parseInt(s.omdbLimit, 10) || 1000, playerPath: String(s.playerPath || '').trim(), playMode: s.playMode === 'drive' ? 'drive' : 'stream',
-    osKey: String(s.osKey || '').trim(), osUser, osLimit: parseInt(s.osLimit, 10) || '' };
+    osKey: cleanKey(s.osKey), osUser, osLimit: parseInt(s.osLimit, 10) || '' };
   if (osUser !== (old.osUser || '')) { delete next.osToken; delete next.osPassEnc; }       // a different account: forget the old login
   wr('settings.json', next); return true;
 });
@@ -684,9 +686,12 @@ const noteQuota = (st, r) => { if (r.remaining != null) st.remaining = r.remaini
 
 H('sub:status', 'admin', () => { const set = rd('settings.json', {}); return { configured: !!set.osKey, quota: subQuota(), canRemember: canRemember(), remembered: !!set.osPassEnc, user: set.osUser || '' }; });
 H('sub:test', 'admin', async () => {          // free: no download is spent
-  const c = osClient(), token = await osToken(c), r = await c.check(token);
+  const key = rd('settings.json', {}).osKey || '', c = osClient();
+  const fp = { length: key.length, starts: key.slice(0, 2), ends: key.slice(-2), odd: /[^A-Za-z0-9]/.test(key) };    // enough to compare with the consumer page, not enough to use
+  let token, r;
+  try { token = await osToken(c); r = await c.check(token); } catch (e) { e.message += ` (stored key: ${fp.length} characters, starts "${fp.starts}", ends "${fp.ends}"${fp.odd ? ', contains characters other than letters and digits' : ''})`; throw e; }
   if (r.user && r.user.remaining != null) { const st = subState(); st.remaining = r.user.remaining; flush('subq.json'); }
-  return { ...r, signedIn: !!token, quota: subQuota() };
+  return { ...r, signedIn: !!token, fp, quota: subQuota() };
 });
 H('sub:login', 'admin', async (user, pw, remember) => {
   user = String(user || '').trim(); pw = String(pw || '');

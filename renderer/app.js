@@ -492,7 +492,7 @@ async function settingsView() {
     try {
       await api.settings.set(Object.fromEntries(new FormData($('#gf'))));
       const r = await api.subs.test(), u = r.user;
-      toast('API key accepted.' + (u ? ` Account: ${u.remaining ?? '?'} of ${u.allowed ?? '?'} downloads left today.` : ' Not signed in, so the key\'s own limit applies.')); osStatus();
+      toast(`API key accepted by a real search (${r.fp.length} characters, starts "${r.fp.starts}", ends "${r.fp.ends}").` + (u ? ` Account: ${u.remaining ?? '?'} of ${u.allowed ?? '?'} downloads left today.` : ' Not signed in, so the key\'s own limit applies.')); osStatus();
     } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
   };
   $('#ossout').onclick = async () => { try { await api.subs.logout(); toast('Signed out of OpenSubtitles'); osStatus(); } catch (err) { toast(err.message, true); } };
