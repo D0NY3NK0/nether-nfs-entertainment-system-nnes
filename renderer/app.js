@@ -430,6 +430,11 @@ async function settingsView() {
     <label class="wide">Daily OMDb request limit (free key: 1000)<input name="omdbLimit" inputmode="numeric" value="${esc(set.omdbLimit || 1000)}"></label>
     <p class="note wide" id="qnote">${S.quota ? `Used today: ${S.quota.used} of ${S.quota.limit}. Counted from this app only; resets at 00:00 UTC.` : ''}</p>
     <div class="wide toolbox"><span id="toolst">Checking for MediaInfo...</span><button type="button" class="btn sm" id="tooldl" hidden>Download MediaInfo</button></div>
+    <label class="wide">OpenSubtitles API key (for Find subtitles)<input name="osKey" type="password" autocomplete="off" value="${esc(set.osKey || '')}" placeholder="from opensubtitles.com > API consumers"></label>
+    <label>OpenSubtitles user name (optional)<input name="osUser" autocomplete="off" value="${esc(set.osUser || '')}" placeholder="raises the daily limit"></label>
+    <label>Daily download limit<input name="osLimit" inputmode="numeric" value="${esc(set.osLimit || '')}" placeholder="empty = 5, or 20 signed in"></label>
+    <div class="wide toolbox"><span id="osst">Checking OpenSubtitles...</span></div>
+    <div class="wide toolbox"><input id="ospw" type="password" autocomplete="off" placeholder="OpenSubtitles password"><label class="inl"><input type="checkbox" id="osrem"> Remember (encrypted by Windows)</label><button type="button" class="btn sm" id="ossign">Sign in</button><button type="button" class="btn sm" id="ossout" hidden>Sign out</button></div>
     <label class="wide">Play mode<select name="playMode"><option value="stream"${set.playMode !== 'drive' ? ' selected' : ''}>Stream over NFS through NNES (default)</option><option value="drive"${set.playMode === 'drive' ? ' selected' : ''}>Use the mapped drive set on the server (Edit server &gt; Mapped drive for Play)</option></select></label>
     <label class="wide">Video player for the Play button (optional)<input name="playerPath" value="${esc(set.playerPath || '')}" placeholder="C:\\Program Files\\VideoLAN\\VLC\\vlc.exe"></label>
     <div class="wide toolbox"><span id="playst">Checking for a video player...</span><button type="button" class="btn sm" id="playpick">Choose player...</button></div>
@@ -465,8 +470,27 @@ async function settingsView() {
     ev.preventDefault(); const d = new FormData(ev.target);
     try { await api.users.add(d.get('n'), d.get('p'), d.get('r')); toast('User added'); settingsView(); } catch (err) { toast(err.message, true); }
   };
+  const osStatus = async () => {
+    const el = $('#osst'); if (!el) return;
+    try {
+      const s = await api.subs.status(), q = s.quota;
+      el.innerHTML = !s.configured ? 'No API key yet. Make an API consumer at opensubtitles.com and paste its key above.'
+        : `Downloads today: ${q.used} of ${q.limit}${q.serverLeft != null ? ` (OpenSubtitles says ${q.serverLeft} left)` : ''}. ${q.signedIn ? 'Signed in as <b>' + esc(q.user) + '</b>' + (s.remembered ? ' (password remembered, encrypted)' : '') + ': counts against your account limit.' : 'Not signed in: counts against the API key limit.'}${s.canRemember ? '' : ' Remembering a password is not available on this PC.'}`;
+      $('#ossout').hidden = !q.signedIn; $('#osrem').parentElement.hidden = !s.canRemember;
+    } catch (e) { el.textContent = e.message; }
+  };
+  $('#ossign').onclick = async ev => {
+    const b = ev.target; b.disabled = true;
+    try {
+      await api.settings.set(Object.fromEntries(new FormData($('#gf'))));            // the API key must be saved before signing in
+      const r = await api.subs.login(document.querySelector('[name=osUser]').value, $('#ospw').value, $('#osrem').checked);
+      $('#ospw').value = ''; toast('Signed in to OpenSubtitles as ' + r.user + (r.allowed ? ` (${r.allowed} downloads a day)` : '')); osStatus();
+    } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
+  };
+  $('#ossout').onclick = async () => { try { await api.subs.logout(); toast('Signed out of OpenSubtitles'); osStatus(); } catch (err) { toast(err.message, true); } };
+  osStatus();
   $('#gf').onsubmit = async ev => {
-    ev.preventDefault(); try { await api.settings.set(Object.fromEntries(new FormData(ev.target))); toast('Settings saved'); toolStatus(); } catch (err) { toast(err.message, true); }
+    ev.preventDefault(); try { await api.settings.set(Object.fromEntries(new FormData(ev.target))); toast('Settings saved'); toolStatus(); osStatus(); } catch (err) { toast(err.message, true); }
   };
   v.onclick = async ev => {
     const tp = ev.target.closest('[data-theme-pick]'); if (tp) return applyTheme(tp.dataset.themePick, true);
@@ -536,7 +560,7 @@ function itemMenu(id) {
       <dt>Size</dt><dd>${fmtSize(it.size)}</dd><dt>Video</dt><dd>${esc(it.quality || 'unknown')} ${esc(it.container)}</dd><dt>Audio</dt><dd>${it.audio.length ? esc(it.audio.join(', ')) : 'unknown'}</dd>
       ${admin ? `<dt>${loc.kind === 'folder' ? 'Folder' : 'File'}</dt><dd>${esc(loc.path)}${loc.kind === 'folder' ? '' : loc.n > 1 ? ' (+' + (loc.n - 1) + ' more)' : ''}</dd>` : ''}</dl>
     <div class="acts"><button class="btn primary" data-do="play">&#9654; Play</button>${m.imdbId ? `<button class="btn" data-do="imdb">Open on IMDb</button>` : ''}</div>
-    ${admin ? `<div class="acts"><button class="btn" data-do="assist">Assist</button>
+    ${admin ? `<div class="acts"><button class="btn" data-do="assist">Assist</button><button class="btn" data-do="subs" ${w ? '' : 'disabled'}>Find subtitles</button>
       <button class="btn" data-do="rename" ${canRename && w ? '' : 'disabled'}>Rename</button><button class="btn" data-do="move" ${w ? '' : 'disabled'}>Move</button><button class="btn danger" data-do="delete" ${w ? '' : 'disabled'}>Delete</button></div>
       <p class="tip">${!w ? 'This server is read-only for this PC, so rename, move and delete are off.' : !canRename ? 'Rename needs the title to be a single file or to have its own folder.' : loc.kind === 'folder' ? 'Rename, move and delete act on the whole folder shown above, on the server.' : 'This title shares its folder with others, so rename, move and delete act only on its own file(s).'}</p>` : ''}
     </div></div>`);
@@ -559,6 +583,45 @@ function itemMenu(id) {
     M.set(`${head('Move to...', false)}<p class="note">Choose the folder ${loc.kind === 'folder' ? `that <b>${esc(baseName(loc.path))}</b> should be moved into` : 'for the file(s)'}.</p>
       <div class="crumbs">${crumbs}</div><div class="dirs">${dirs.map(d => `<button data-cd="${esc(r.path ? r.path + '/' + d : d)}">${esc(d)}</button>`).join('') || '<small>No sub-folders here</small>'}</div>
       <div class="acts"><button class="btn primary" data-go="${esc(r.path)}">Move here (${esc(r.path || 'library root')})</button><button class="btn" data-do="back">Back</button></div>`);
+  };
+  /* ---- subtitle finder: search is free, a download spends one of the day's few downloads ---- */
+  let subCur = null;
+  const qLine = q => `Downloads today: <b>${q.used} of ${q.limit}</b>${q.serverLeft != null ? ` &middot; OpenSubtitles says ${q.serverLeft} left` : ''} &middot; ${q.signedIn ? 'account ' + esc(q.user) : 'API key only'}${q.resetAt ? ' &middot; resets ' + new Date(q.resetAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}`;
+  const subsView = async () => {
+    try {
+      const st = await api.subs.status();
+      if (!st.configured) return M.set(`${head('Find subtitles')}<p class="note">Add your OpenSubtitles API key in Settings first (Metadata and tools).</p>`);
+      const r = await api.play.files(S.sid, id);
+      if (r.files.length === 1) return subsSearch(r.files[0].rel);
+      M.set(`${head('Subtitles: ' + it.title, false)}<p class="note">${qLine(st.quota)}</p><p class="note">${r.files.length} episodes. Searching is free; each download uses one of today's downloads.</p>
+        <div class="dirs one">${r.files.map(f => `<button data-subf="${esc(f.rel)}" title="${esc(f.rel)}">${esc(f.name)}</button>`).join('')}</div><div class="acts"><button class="btn" data-do="back">Back</button></div>`);
+    } catch (err) { toast(err.message, true); }
+  };
+  const subsSearch = async rel => {
+    M.set(`${head('Find subtitles', false)}<div class="loading"><p>Searching OpenSubtitles (free)...</p></div>`);
+    let r; try { r = await api.subs.search(S.sid, id, rel); } catch (err) { M.set(`${head('Find subtitles')}<p class="warn">${esc(err.message)}</p><div class="acts"><button class="btn" data-do="back">Back</button></div>`); return; }
+    subCur = { rel, r };
+    const q = r.quota, can = q.state !== 'exhausted';
+    const group = (g, title, flagKey) => {
+      const have = it.type === 'movie' && it.subs.includes(flagKey) ? `<small class="keep"> already has ${title} subtitles</small>` : '';
+      const rows = r.groups[g].map((c, i) => `<div class="cand${i === 0 ? ' best' : ''}"><div class="grow"><b>${esc(c.release || c.fileName || 'subtitle')}</b><br>
+        ${i === 0 ? '<span class="tag good">BEST MATCH</span>' : ''}${c.hash ? '<span class="tag good">EXACT FILE</span>' : ''}${c.trusted ? '<span class="tag">TRUSTED</span>' : ''}${c.machine ? '<span class="tag bad">MACHINE TRANSLATED</span>' : ''}${c.hi ? '<span class="tag">HEARING IMPAIRED</span>' : ''}
+        <small>${c.language.toUpperCase()} &middot; ${c.downloads} downloads${c.rating ? ' &middot; rating ' + c.rating : ''}${c.fps ? ' &middot; ' + c.fps + ' fps' : ''}</small></div>
+        <button class="btn sm ${i === 0 ? 'primary' : ''}" data-subdl="${g}:${i}" ${can ? '' : 'disabled'}>Download</button></div>`).join('');
+      return `<h3>${title}${have}</h3>${rows || '<div class="empty">Nothing found</div>'}`;
+    };
+    M.set(`${head('Subtitles: ' + r.name)}<p class="note">${qLine(q)}</p>
+      <p class="note">${r.hash ? 'Matched by the exact file fingerprint where possible.' : 'Matched by ' + r.matchedBy + '.'} Each Download uses <b>1</b> of today's downloads and is saved next to the video.${can ? '' : ' <b class="bad">The daily limit is used up.</b>'}</p>
+      ${group('gb', 'English', 'gb')}${group('hr', 'Croatian', 'hr')}<div class="acts"><button class="btn" data-do="back">Back</button></div>`);
+  };
+  const subsDownload = async key => {
+    const [g, i] = key.split(':'), c = subCur && subCur.r.groups[g][+i]; if (!c) return;
+    M.dlg.querySelectorAll('[data-subdl]').forEach(b => { b.disabled = true; });
+    try {
+      const d = await api.subs.download(S.sid, id, subCur.rel, c.language, c.fileId);
+      if (!it.subs.includes(g)) it.subs.push(g);
+      toast('Saved ' + d.saved); refreshView(); subsSearch(subCur.rel);
+    } catch (err) { toast(err.message, true); subsSearch(subCur.rel); }
   };
   const startPlay = async rel => {
     try {
@@ -599,9 +662,11 @@ function itemMenu(id) {
     const d = e.target.closest('[data-do]'), cd = e.target.closest('[data-cd]'), go_ = e.target.closest('[data-go]');
     if (cd) return moveView(cd.dataset.cd);
     const pl = e.target.closest('[data-play]'); if (pl) return startPlay(pl.dataset.play);
+    const sf = e.target.closest('[data-subf]'); if (sf) return subsSearch(sf.dataset.subf);
+    const sd = e.target.closest('[data-subdl]'); if (sd) return subsDownload(sd.dataset.subdl);
     if (go_) return run(() => api.item.move(S.sid, id, go_.dataset.go), 'Moved. Reading the library again...');
     if (!d) return;
-    ({ play: playView, getvlc: () => api.play.getVlc().catch(err => toast(err.message, true)),
+    ({ play: playView, subs: subsView, getvlc: () => api.play.getVlc().catch(err => toast(err.message, true)),
       choose: async () => { try { const p = await api.play.choose(); if (p) { toast('Player set: ' + p.name); startPlay(noPlayer.cur.rel); } } catch (err) { toast(err.message, true); } },
       deflt: () => api.play.def(S.sid, id, noPlayer.cur.rel).catch(err => toast(err.message, true)),
       copy: () => api.play.copy(noPlayer.cur.r.link).then(() => toast('Link copied'), err => toast(err.message, true)),

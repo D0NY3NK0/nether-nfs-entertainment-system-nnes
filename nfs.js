@@ -179,6 +179,22 @@ class Nfs {
     const total = Number(r.u64()), free = Number(r.u64()), avail = Number(r.u64());
     return { total, free, avail };
   }
+  // Create a NEW file (GUARDED: fails if the name exists) and write `data` into it. Removes the half-written file on failure.
+  async createFile(dirFh, name, data) {
+    const w = new W().opaque(dirFh).string(name).u32(1).u32(1).u32(0o644).u32(0).u32(0).u32(0).u32(0).u32(0);   // GUARDED, mode 644, no uid/gid/size/time
+    const r = await this.call(8, w);
+    const fh = r.bool() ? Buffer.from(r.opaque()) : (await this.lookup(dirFh, name)).fh;
+    try {
+      for (let off = 0; off < data.length;) {
+        const part = data.subarray(off, off + 32768);
+        const a = await this.call(7, new W().opaque(fh).u64(off).u32(part.length).u32(2).opaque(part));     // FILE_SYNC
+        if (a.bool()) a.skip(24);                                   // wcc_data: pre-op attributes, then post-op attributes
+        postOp(a);
+        const n = a.u32(); if (!n) throw new Error('The server accepted no data');
+        off += n;
+      }
+    } catch (e) { try { await this.remove(dirFh, name); } catch { /* leave it */ } throw e; }
+  }
   async attrs(fh) { const r = await this.call(1, new W().opaque(fh)); return fattr(r); }
   async rename(fromDir, fromName, toDir, toName) { await this.call(14, new W().opaque(fromDir).string(fromName).opaque(toDir).string(toName)); }
   async remove(dir, name) { await this.call(12, new W().opaque(dir).string(name)); }

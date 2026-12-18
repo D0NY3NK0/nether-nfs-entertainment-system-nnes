@@ -3,7 +3,7 @@
 Windows desktop explorer for an NFS media library. Nether-themed, with login, roles (admin / user), multiple servers, filters, posters, IMDb and Rotten Tomatoes scores, real video/audio codecs, subtitle flags and genre colours.
 
 ## Build the .exe (Windows)
-Double-click `build.bat`. It needs Node.js and internet, and produces `dist\NNES-1.8.0.exe` (portable, with MediaInfo inside).
+Double-click `build.bat`. It needs Node.js and internet, and produces `dist\NNES-1.9.0.exe` (portable, with MediaInfo inside).
 
 ## Run from source
 ```
@@ -86,3 +86,14 @@ The **Cleanup** tab lists candidates; it never changes anything by itself. Click
 - **Missing subtitles:** no subtitles at all, no English, or no Croatian. Biggest first. This is the list a future subtitle finder will work from.
 - **Biggest titles:** the 25 largest (movies, series or both).
 - **Below Full HD:** SD and 720p titles, for upgrades. Titles with no detected quality are not listed.
+
+## Subtitle finder (v1.9)
+
+Admins: open a title and press **Find subtitles**. NNES searches OpenSubtitles.com (searching is free), shows the best English and Croatian candidates, and saves the one you pick next to the video as `<video name>.en.srt` / `.hr.srt` (UTF-8). Works on direct NFS (NNES writes the file over NFS), SMB and mounted drives, wherever this PC has write access.
+
+- **Setup:** Settings > Metadata and tools: paste your OpenSubtitles API key (opensubtitles.com > API consumers). The key stays in NNES's data folder on this PC, never in the code or in git.
+- **Quota:** only the Download button spends one of the day's downloads. NNES keeps a counter per identity (the API key on its own, or your account) and trusts OpenSubtitles' own "remaining" figure when it has one. When the limit is used up it stops before calling the server. The limit setting defaults to 5 (API key only) or 20 (signed in).
+- **Account limit:** sign in with your OpenSubtitles user name and password (Settings) to use your account's daily limit instead of the API key's. The password goes only to OpenSubtitles. Tick *Remember* to keep it encrypted with your Windows account (so the daily login renews itself); otherwise the login lasts about a day.
+- **Matching:** the file's fingerprint (OpenSubtitles hash, read from the start and end of the video) finds subtitles made for your exact release. Results are ranked: exact file, similar release name, trusted uploader, popularity. Machine translations are marked and ranked last.
+- **Series:** episodes are searched one by one (season and episode are read from the file name). Each downloaded episode costs one download.
+- **Safety:** a subtitle is never overwritten; if the name exists NNES stops before spending a download. If saving fails after a counted download, the retry reuses the downloaded file instead of spending another.

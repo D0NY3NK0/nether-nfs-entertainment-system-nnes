@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, dialog, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, clipboard, safeStorage } = require('electron');
 const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const { execFile } = require('child_process');
 const os = require('os');
@@ -164,9 +164,13 @@ H('servers:mount', 'admin', id => new Promise((res, rej) => {
   execFile('mount.exe', ['-o', 'anon', unc, s.drive + ':'], { timeout: 20000, windowsHide: true }, (e, out, err) =>
     e ? rej(new Error(String(err || out || e.message).trim() || 'Mount failed. Is "Client for NFS" enabled?')) : res(true));
 }));
-H('settings:get', 'admin', () => rd('settings.json', {}));
+H('settings:get', 'admin', () => { const { osToken, osPassEnc, ...rest } = rd('settings.json', {}); return rest; });     // login secrets never go to the window
 H('settings:set', 'admin', s => {
-  wr('settings.json', { omdbKey: String(s.omdbKey || '').trim(), probeTool: String(s.probeTool || '').trim(), omdbLimit: parseInt(s.omdbLimit, 10) || 1000, playerPath: String(s.playerPath || '').trim(), playMode: s.playMode === 'drive' ? 'drive' : 'stream' }); return true;
+  const old = rd('settings.json', {}), osUser = String(s.osUser || '').trim();
+  const next = { ...old, omdbKey: String(s.omdbKey || '').trim(), probeTool: String(s.probeTool || '').trim(), omdbLimit: parseInt(s.omdbLimit, 10) || 1000, playerPath: String(s.playerPath || '').trim(), playMode: s.playMode === 'drive' ? 'drive' : 'stream',
+    osKey: String(s.osKey || '').trim(), osUser, osLimit: parseInt(s.osLimit, 10) || '' };
+  if (osUser !== (old.osUser || '')) { delete next.osToken; delete next.osPassEnc; }       // a different account: forget the old login
+  wr('settings.json', next); return true;
 });
 H('settings:clearCache', 'admin', () => { resetMem('cache.json'); return true; });
 H('settings:clearProbe', 'admin', () => { resetMem('probe.json'); return true; });
@@ -449,6 +453,7 @@ async function withFs(s, fn) {
         rename: async (from, to) => { const [fd, fn_] = parentOf(from), [td, tn] = parentOf(to); await c.rename(await dirFh(fd), fn_, await dirFh(td), tn); },
         removeFile: async rel => { const [d, n] = parentOf(rel); await c.remove(await dirFh(d), n); },
         removeTree: async rel => { const [d, n] = parentOf(rel); await c.rmTree(await dirFh(d), n); },
+        writeFile: async (rel, buf) => { const [d, n] = parentOf(rel); await c.createFile(await dirFh(d), n, buf); },
         exists: async rel => { const [d, n] = parentOf(rel); try { await c.lookup(await dirFh(d), n); return true; } catch (e) { if (e.nfs === 2) return false; throw e; } },
         dirs: async rel => (await c.list(await dirFh(rel))).filter(e => e.attrs && e.attrs.type === 2).map(e => e.name).sort((a, b) => a.localeCompare(b))
       });
@@ -459,6 +464,7 @@ async function withFs(s, fn) {
     rename: (from, to) => fs.promises.rename(at(from), at(to)),
     removeFile: rel => fs.promises.unlink(at(rel)),
     removeTree: rel => fs.promises.rm(at(rel), { recursive: true }),
+    writeFile: (rel, buf) => fs.promises.writeFile(at(rel), buf, { flag: 'wx' }),
     exists: rel => fs.promises.access(at(rel)).then(() => true, () => false),
     dirs: async rel => (await fs.promises.readdir(at(rel), { withFileTypes: true })).filter(e => e.isDirectory()).map(e => e.name).sort((a, b) => a.localeCompare(b))
   });
@@ -627,6 +633,124 @@ H('play:copy', 'user', text => {
 });
 H('play:getvlc', 'user', () => shell.openExternal('https://www.videolan.org/vlc/').then(() => true));
 app.on && app.on('will-quit', () => streams.stop());
+
+/* ---------- Subtitle finder (OpenSubtitles.com) ---------- */
+// Searching is free. Only /download costs quota, so downloads happen only when an admin clicks one, are counted here, and the server's own
+// "remaining" figure wins when it is known. With a signed-in account the limit is the account's (free: 20 a day) instead of the API key's.
+const OS = require('./opensubs');
+async function localSource(s, rel) {
+  const fh = await fs.promises.open(path.join(rootOf(s), ...segs(rel)), 'r'), st = await fh.stat();
+  return { size: st.size, read: async (o, l) => { const b = Buffer.alloc(l), { bytesRead } = await fh.read(b, 0, l, o); return b.subarray(0, bytesRead); }, close: () => fh.close() };
+}
+const openSource = (s, rel) => s.mode === 'nfs' ? nfsSource(s, rel) : localSource(s, rel);
+const subDay = () => new Date().toISOString().slice(0, 10);
+const isSigned = set => !!(set.osToken && set.osToken.exp > Date.now()) || !!set.osPassEnc;
+// One counter per identity: the API key (anonymous) and each signed-in account have separate daily quotas on OpenSubtitles' side.
+function subState() {
+  const set = rd('settings.json', {}), u = mem('subq.json'), who = isSigned(set) ? String(set.osUser || '').toLowerCase() : '';
+  if (u.day !== subDay()) { for (const k of Object.keys(u)) delete u[k]; u.day = subDay(); u.by = {}; }
+  u.by = u.by || {};
+  const s = u.by[who] || (u.by[who] = { used: 0, remaining: null, resetAt: null });
+  if (s.resetAt && Date.parse(s.resetAt) <= Date.now()) { s.used = 0; s.remaining = null; s.resetAt = null; }
+  return s;
+}
+function subQuota() {
+  const set = rd('settings.json', {}), u = subState(), signed = isSigned(set);
+  const limit = Math.max(1, parseInt(set.osLimit, 10) || (signed ? 20 : 5));
+  const left = Math.max(0, Math.min(limit - u.used, u.remaining == null ? Infinity : u.remaining));
+  return { used: u.used, limit, left, serverLeft: u.remaining, resetAt: u.resetAt, signedIn: signed, user: set.osUser || '', state: left <= 0 ? 'exhausted' : 'ok' };
+}
+function osClient() {
+  const set = rd('settings.json', {});
+  if (!set.osKey) throw new Error('Add your OpenSubtitles API key in Settings first.');
+  const c = OS.make({ apiKey: set.osKey, version: require('./package.json').version, base: process.env.NNES_OS_BASE || undefined });
+  if (set.osToken && set.osToken.baseUrl) c.useHost(set.osToken.baseUrl);
+  return c;
+}
+function saveToken(r) { const set = rd('settings.json', {}); set.osToken = { token: r.token, baseUrl: r.baseUrl, exp: Date.now() + 23 * 3600e3 }; wr('settings.json', set); }
+const canRemember = () => !!(safeStorage && safeStorage.isEncryptionAvailable && safeStorage.isEncryptionAvailable());
+async function osToken(c) {            // the login token lasts about a day; renew it from the remembered password if there is one
+  const set = rd('settings.json', {});
+  if (set.osToken && set.osToken.exp > Date.now() + 60000) return set.osToken.token;
+  if (set.osUser && set.osPassEnc && canRemember()) {
+    let pw; try { pw = safeStorage.decryptString(Buffer.from(set.osPassEnc, 'base64')); } catch { throw new Error('The remembered OpenSubtitles password cannot be read. Sign in again in Settings.'); }
+    try { const r = await c.login(set.osUser, pw); saveToken(r); return r.token; }
+    catch (e) { throw new Error('Signing in to OpenSubtitles failed: ' + e.message + ' Sign in again in Settings.'); }
+  }
+  return null;                          // anonymous: counts against the API key's own (smaller) limit
+}
+const noteQuota = (st, r) => { if (r.remaining != null) st.remaining = r.remaining; if (r.resetAt) st.resetAt = r.resetAt; flush('subq.json'); };
+
+H('sub:status', 'admin', () => { const set = rd('settings.json', {}); return { configured: !!set.osKey, quota: subQuota(), canRemember: canRemember(), remembered: !!set.osPassEnc, user: set.osUser || '' }; });
+H('sub:login', 'admin', async (user, pw, remember) => {
+  user = String(user || '').trim(); pw = String(pw || '');
+  if (!user || !pw) throw new Error('Enter your OpenSubtitles user name and password');
+  const r = await osClient().login(user, pw), set = rd('settings.json', {});
+  set.osUser = user; delete set.osPassEnc;
+  if (remember && canRemember()) set.osPassEnc = safeStorage.encryptString(pw).toString('base64');       // encrypted with the Windows account; never the plain password
+  wr('settings.json', set); saveToken(r);
+  return { user, allowed: r.allowed, remembered: !!set.osPassEnc, quota: subQuota() };
+});
+H('sub:logout', 'admin', () => { const set = rd('settings.json', {}); delete set.osToken; delete set.osPassEnc; wr('settings.json', set); return subQuota(); });
+
+const subCache = new Map();           // "server|file" -> { at, data }: repeat searches within 10 minutes cost nothing
+H('sub:search', 'admin', async (sid, id, rel) => {
+  const s = getServer(sid), it = itemOf(sid, id);
+  if (!it._files.vids.includes(rel)) throw new Error('That file does not belong to this title');
+  const key = sid + '|' + rel, hit = subCache.get(key);
+  if (hit && Date.now() - hit.at < 600000) return { ...hit.data, quota: subQuota() };
+  const c = osClient(), name = baseOf(rel), m = metaOf(sid, it) || {}, imdb = m.found && m.imdbId ? String(m.imdbId).replace(/^tt0*/, '') : '';
+  const params = { languages: 'en,hr,bs', moviehash_match: 'include' };
+  if (it.type === 'show') {
+    const e = OS.epOf(name); if (!e) throw new Error('Could not read the season and episode from the file name');
+    Object.assign(params, { type: 'episode', season_number: e.season, episode_number: e.episode });
+    if (imdb) params.parent_imdb_id = imdb; else params.query = it.title;
+  } else {
+    params.type = 'movie';
+    if (imdb) params.imdb_id = imdb; else { params.query = it.title; if (it.year) params.year = it.year; }
+  }
+  let hash = null;
+  try { const src = await openSource(s, rel); try { hash = await OS.movieHash(src); } finally { src.close(); } } catch { /* a search works without the file hash */ }
+  if (hash) params.moviehash = hash;
+  const list = await c.search(params), groups = { gb: [], hr: [] };
+  for (const g of Object.keys(groups)) groups[g] = OS.rank(list.filter(x => x.group === g), name).slice(0, 6);
+  const data = { name, hash: !!hash, groups, matchedBy: imdb ? 'IMDb id' : 'title' };
+  subCache.set(key, { at: Date.now(), data });
+  return { ...data, quota: subQuota() };
+});
+
+const subBuf = new Map();             // fileId -> { at, data }: if saving fails after a counted download, the retry does not spend another
+H('sub:download', 'admin', async (sid, id, rel, code, fileId) => {
+  const s = getServer(sid), it = itemOf(sid, id);
+  if (!it._files.vids.includes(rel)) throw new Error('That file does not belong to this title');
+  if (!['en', 'hr', 'bs'].includes(code)) throw new Error('Unknown subtitle language');
+  if (!/^\d{1,12}$/.test(String(fileId))) throw new Error('Bad subtitle id');
+  needWrite(sid);
+  const dir = dirOf(rel), name = `${baseOf(rel).replace(/\.[^.]+$/, '')}.${code}.srt`, target = (dir ? dir + '/' : '') + name;
+  if (await withFs(s, f => f.exists(target))) throw new Error(`${name} already exists next to the video. Delete it first if you want a different one.`);
+  const key = String(fileId);
+  for (const [k, v] of subBuf) if (Date.now() - v.at > 600000) subBuf.delete(k);
+  let data = (subBuf.get(key) || {}).data;
+  if (!data) {
+    const q = subQuota();
+    if (q.state === 'exhausted') throw new Error(`Download limit reached (${q.used}/${q.limit} today).` + (q.resetAt ? ' It resets at ' + new Date(q.resetAt).toLocaleTimeString() + '.' : ' It resets in 24 hours.'));
+    const c = osClient(), token = await osToken(c), st = subState();
+    let r;
+    try { r = await c.download(key, token); }
+    catch (e) {
+      if (e.code === 'quota') { st.remaining = 0; if (e.resetAt) st.resetAt = e.resetAt; flush('subq.json'); }
+      else if (e.code === 'http' && 'remaining' in e) { st.used++; noteQuota(st, e); }       // the download was counted even though the file did not arrive
+      throw e;
+    }
+    st.used++; noteQuota(st, r);
+    data = Buffer.from('\ufeff' + OS.decodeSub(r.data), 'utf8');              // BOM so Windows players read the accents right
+    subBuf.set(key, { at: Date.now(), data });
+  }
+  await withFs(s, f => f.writeFile(target, data));
+  subBuf.delete(key); subCache.delete(sid + '|' + rel);
+  const h = mem('subhist.json'); h[key] = { sid, rel: target, at: Date.now() }; flush('subhist.json');
+  return { saved: name, quota: subQuota() };
+});
 
 /* ---------- window ---------- */
 app.setAppUserModelId('hr.nnes.app');
