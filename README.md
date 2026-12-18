@@ -16,7 +16,7 @@ First launch asks you to create the admin account.
 ## Connecting to the server
 **Direct NFS (default)** - NNES talks NFSv3 itself. Nothing to mount, no admin rights, no SSH.
 - NFS has no passwords. The server decides by your PC's IP (the export list) and by the UID/GID NNES claims. Leave both at 0 unless the files are not world-readable; `id username` on the server shows a user's IDs.
-- The export needs `insecure` (yours has it), because NNES uses an unprivileged port.
+- The export needs `insecure`, because NNES uses an unprivileged port.
 - Kerberos exports (`sec=krb5`) are not supported; NNES says so clearly.
 
 **Windows mount** - alternative that uses Windows "Client for NFS" (drive letter or UNC path).
