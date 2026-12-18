@@ -434,7 +434,7 @@ async function settingsView() {
     <label>OpenSubtitles user name (optional)<input name="osUser" autocomplete="off" value="${esc(set.osUser || '')}" placeholder="raises the daily limit"></label>
     <label>Daily download limit<input name="osLimit" inputmode="numeric" value="${esc(set.osLimit || '')}" placeholder="empty = 5, or 20 signed in"></label>
     <div class="wide toolbox"><span id="osst">Checking OpenSubtitles...</span></div>
-    <div class="wide toolbox"><input id="ospw" type="password" autocomplete="off" placeholder="OpenSubtitles password"><label class="inl"><input type="checkbox" id="osrem"> Remember (encrypted by Windows)</label><button type="button" class="btn sm" id="ossign">Sign in</button><button type="button" class="btn sm" id="ossout" hidden>Sign out</button></div>
+    <div class="wide toolbox"><input id="ospw" type="password" autocomplete="off" placeholder="OpenSubtitles password"><label class="inl"><input type="checkbox" id="osrem"> Remember (encrypted by Windows)</label><button type="button" class="btn sm" id="ossign">Sign in</button><button type="button" class="btn sm" id="ostest" title="Free: checks the API key and your account, no download is used">Test</button><button type="button" class="btn sm" id="ossout" hidden>Sign out</button></div>
     <label class="wide">Play mode<select name="playMode"><option value="stream"${set.playMode !== 'drive' ? ' selected' : ''}>Stream over NFS through NNES (default)</option><option value="drive"${set.playMode === 'drive' ? ' selected' : ''}>Use the mapped drive set on the server (Edit server &gt; Mapped drive for Play)</option></select></label>
     <label class="wide">Video player for the Play button (optional)<input name="playerPath" value="${esc(set.playerPath || '')}" placeholder="C:\\Program Files\\VideoLAN\\VLC\\vlc.exe"></label>
     <div class="wide toolbox"><span id="playst">Checking for a video player...</span><button type="button" class="btn sm" id="playpick">Choose player...</button></div>
@@ -485,6 +485,14 @@ async function settingsView() {
       await api.settings.set(Object.fromEntries(new FormData($('#gf'))));            // the API key must be saved before signing in
       const r = await api.subs.login(document.querySelector('[name=osUser]').value, $('#ospw').value, $('#osrem').checked);
       $('#ospw').value = ''; toast('Signed in to OpenSubtitles as ' + r.user + (r.allowed ? ` (${r.allowed} downloads a day)` : '')); osStatus();
+    } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
+  };
+  $('#ostest').onclick = async ev => {
+    const b = ev.target; b.disabled = true;
+    try {
+      await api.settings.set(Object.fromEntries(new FormData($('#gf'))));
+      const r = await api.subs.test(), u = r.user;
+      toast('API key accepted.' + (u ? ` Account: ${u.remaining ?? '?'} of ${u.allowed ?? '?'} downloads left today.` : ' Not signed in, so the key\'s own limit applies.')); osStatus();
     } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
   };
   $('#ossout').onclick = async () => { try { await api.subs.logout(); toast('Signed out of OpenSubtitles'); osStatus(); } catch (err) { toast(err.message, true); } };

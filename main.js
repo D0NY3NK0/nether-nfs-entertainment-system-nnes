@@ -663,7 +663,8 @@ function subQuota() {
 function osClient() {
   const set = rd('settings.json', {});
   if (!set.osKey) throw new Error('Add your OpenSubtitles API key in Settings first.');
-  const c = OS.make({ apiKey: set.osKey, version: require('./package.json').version, base: process.env.NNES_OS_BASE || undefined });
+  const log = line => { try { const f = path.join(app.getPath('userData'), 'opensubs.log'); if (isFile(f) && fs.statSync(f).size > 100000) fs.renameSync(f, f + '.old'); fs.appendFileSync(f, new Date().toISOString() + ' ' + line + '\n'); } catch { /* logging is best effort */ } };
+  const c = OS.make({ apiKey: set.osKey, version: require('./package.json').version, base: process.env.NNES_OS_BASE || undefined, log });
   if (set.osToken && set.osToken.baseUrl) c.useHost(set.osToken.baseUrl);
   return c;
 }
@@ -682,6 +683,11 @@ async function osToken(c) {            // the login token lasts about a day; ren
 const noteQuota = (st, r) => { if (r.remaining != null) st.remaining = r.remaining; if (r.resetAt) st.resetAt = r.resetAt; flush('subq.json'); };
 
 H('sub:status', 'admin', () => { const set = rd('settings.json', {}); return { configured: !!set.osKey, quota: subQuota(), canRemember: canRemember(), remembered: !!set.osPassEnc, user: set.osUser || '' }; });
+H('sub:test', 'admin', async () => {          // free: no download is spent
+  const c = osClient(), token = await osToken(c), r = await c.check(token);
+  if (r.user && r.user.remaining != null) { const st = subState(); st.remaining = r.user.remaining; flush('subq.json'); }
+  return { ...r, signedIn: !!token, quota: subQuota() };
+});
 H('sub:login', 'admin', async (user, pw, remember) => {
   user = String(user || '').trim(); pw = String(pw || '');
   if (!user || !pw) throw new Error('Enter your OpenSubtitles user name and password');

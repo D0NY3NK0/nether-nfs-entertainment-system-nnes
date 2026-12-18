@@ -77,7 +77,7 @@ function decodeSub(buf) {
   return text;
 }
 
-function make({ apiKey, version = '1', base = 'https://api.opensubtitles.com', request = rawRequest, gap = 300 }) {
+function make({ apiKey, version = '1', base = 'https://api.opensubtitles.com', request = rawRequest, gap = 300, log = () => {} }) {
   const UA = 'NNES v' + version;
   let host = base, last = 0;
   const hdr = (token, json) => ({ 'Api-Key': apiKey, 'User-Agent': UA, Accept: 'application/json', ...(json ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}) });
@@ -85,8 +85,9 @@ function make({ apiKey, version = '1', base = 'https://api.opensubtitles.com', r
   const json = r => { try { return JSON.parse(r.body.toString('utf8')); } catch { return {}; } };
   function fail(r, what) {
     const j = json(r), msg = j.message || j.error || '';
+    log(`${what}: HTTP ${r.status} ${r.body.toString('utf8').slice(0, 300).replace(/\s+/g, ' ')}`);       // the API key is never logged
     if (r.status === 401) return new OsError('OpenSubtitles refused the login or API key' + (msg ? ': ' + msg : ''), 'auth');
-    if (r.status === 403) return new OsError('OpenSubtitles says the API key is not allowed' + (msg ? ': ' + msg : ''), 'auth');
+    if (r.status === 403) return new OsError(`OpenSubtitles rejected the request during ${what} (HTTP 403${msg ? ': ' + msg : ''}). Use Test in Settings to check the API key; also check that no VPN or proxy is in the way.`, 'auth');
     if (r.status === 406) return new OsError('OpenSubtitles daily download limit reached' + (msg ? ' (' + msg + ')' : ''), 'quota', { resetAt: j.reset_time_utc || null, remaining: 0 });
     if (r.status === 429) return new OsError('OpenSubtitles asked us to slow down. Try again in a minute.', 'rate');
     return new OsError(`OpenSubtitles ${what} failed (HTTP ${r.status}${msg ? ': ' + msg : ''})`, 'http');
@@ -101,6 +102,21 @@ function make({ apiKey, version = '1', base = 'https://api.opensubtitles.com', r
       if (j.base_url && HOST_OK.test(String(j.base_url).replace(/^https?:\/\//, ''))) host = 'https://' + String(j.base_url).replace(/^https?:\/\//, '');
       const u = j.user || {};
       return { token: j.token, baseUrl: host, allowed: u.allowed_downloads ?? null, vip: !!u.vip, level: u.level || null };
+    },
+    // Free checks, no download quota: is the API key accepted, and (with a login token) what does the account allow?
+    async check(token) {
+      await pace();
+      const r = await request('GET', host + '/api/v1/infos/languages', { headers: hdr(null) });
+      if (r.status !== 200) throw fail(r, 'the API key check');
+      let user = null;
+      if (token) {
+        await pace();
+        const u = await request('GET', host + '/api/v1/infos/user', { headers: hdr(token) });
+        if (u.status !== 200) throw fail(u, 'the account check');
+        const j = json(u), d = j.data || j;
+        user = { allowed: d.allowed_downloads ?? null, remaining: d.remaining_downloads ?? null, level: d.level || null, vip: !!d.vip };
+      }
+      return { keyOk: true, user };
     },
     useHost(h) { if (HOST_OK.test(String(h || '').replace(/^https?:\/\//, ''))) host = 'https://' + String(h).replace(/^https?:\/\//, ''); },
     // params: imdb_id (digits), query, year, type, parent_imdb_id, season_number, episode_number, moviehash, languages

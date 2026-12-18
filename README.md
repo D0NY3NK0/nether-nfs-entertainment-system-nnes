@@ -3,7 +3,7 @@
 Windows desktop explorer for an NFS media library. Nether-themed, with login, roles (admin / user), multiple servers, filters, posters, IMDb and Rotten Tomatoes scores, real video/audio codecs, subtitle flags and genre colours.
 
 ## Build the .exe (Windows)
-Double-click `build.bat`. It needs Node.js and internet, and produces `dist\NNES-1.9.0.exe` (portable, with MediaInfo inside).
+Double-click `build.bat`. It needs Node.js and internet, and produces `dist\NNES-1.9.1.exe` (portable, with MediaInfo inside).
 
 ## Run from source
 ```
@@ -97,3 +97,5 @@ Admins: open a title and press **Find subtitles**. NNES searches OpenSubtitles.c
 - **Matching:** the file's fingerprint (OpenSubtitles hash, read from the start and end of the video) finds subtitles made for your exact release. Results are ranked: exact file, similar release name, trusted uploader, popularity. Machine translations are marked and ranked last.
 - **Series:** episodes are searched one by one (season and episode are read from the file name). Each downloaded episode costs one download.
 - **Safety:** a subtitle is never overwritten; if the name exists NNES stops before spending a download. If saving fails after a counted download, the retry reuses the downloaded file instead of spending another.
+
+**Subtitle finder troubleshooting.** In Settings, **Test** checks the API key and your account for free (no download is used) and shows how many downloads your account has left today. If OpenSubtitles rejects a request, NNES says which step it was and writes the server's reply to `opensubs.log` in the data folder (`%APPDATA%\NNES`); the API key is never written to it.
