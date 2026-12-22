@@ -1,0 +1,24 @@
+NNES - Nether NFS Entertainment System
+TERMS OF USE AND DISCLAIMER
+
+By installing or using NNES you agree to the following.
+
+1. What NNES is. NNES is a tool for managing files on your own NFS or SMB server. It includes no films, series, subtitles
+   or other content, and no search, index or list of torrent sites.
+
+2. Optional torrent downloads. The function is off until an administrator turns it on and accepts a separate warning.
+   BitTorrent can be used lawfully and unlawfully. While downloading, parts of the files are also uploaded to others,
+   who can see your IP address. NNES stops sharing when the download is complete.
+
+3. Your responsibility. Use NNES only with material you have the right to download, copy, convert and share. You alone
+   are responsible for how you use it and for following the laws that apply to you. Using NNES to infringe copyright or
+   other rights is not permitted.
+
+4. Third-party programs and services. FFmpeg, aria2, MediaInfo, OMDb and OpenSubtitles belong to their own authors and
+   are used under their own terms.
+
+5. No warranty. NNES is provided "as is", without warranty of any kind. Back up anything you cannot afford to lose.
+
+6. Limitation of liability. To the fullest extent the law allows, the publisher of NNES is not liable for any damage,
+   data loss, claim or penalty arising from the use or misuse of NNES. Nothing here excludes liability that cannot be
+   excluded by law.

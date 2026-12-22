@@ -151,3 +151,7 @@ Admins: open a title and press **Find subtitles**. NNES searches OpenSubtitles.c
 3. GitHub Actions (`.github/workflows/release.yml`) builds on Windows and publishes the Release with `NNES-Setup-1.12.1.exe`, the portable exe and the update files (`latest.yml`, `.blockmap`). Edit the Release text afterwards: it is what people see as release notes in NNES. A tag with a dash (`v1.13.0-beta.1`) is published as a pre-release, which only people on the beta channel receive.
 
 To build on your own PC instead, run `build.bat`; the files appear in `dist`. A local build does not publish anything.
+
+## Terms of use and disclaimer
+NNES manages files on your own server. It contains no content and no torrent search or site lists. Use it only with material you have the right to use;
+using it to infringe copyright is not permitted. It is provided "as is". The full terms, also shown by the installer, are in [build/license.txt](build/license.txt).
