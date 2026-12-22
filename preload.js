@@ -26,6 +26,9 @@ contextBridge.exposeInMainWorld('api', {
     status: id => call('servers:status', id)
   },
   torrents: (on, accepted) => call('torrents:set', on, accepted),
+  pop: { get: list => call('pop:get', list), site: () => call('pop:site') },
+  onPop: on('pop'),
+  onPopError: on('pop-error'),
   settings: {
     get: () => call('settings:get'),
     set: s => call('settings:set', s),

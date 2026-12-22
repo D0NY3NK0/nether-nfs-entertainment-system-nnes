@@ -1,6 +1,9 @@
 # NNES - Nether NFS Entertainment System (v1.14)
 
-Windows desktop explorer for an NFS media library. Nether-themed, with login, roles (admin / user), multiple servers, filters, posters, IMDb and Rotten Tomatoes scores, real video/audio codecs, subtitle flags and genre colours.
+Windows desktop explorer for an NFS media library. Nether-themed, with login, roles (admin / user), multiple servers, filters, posters, IMDb scores and the Rotten Tomatoes audience score (Popcornmeter), real video/audio codecs, subtitle flags and genre colours.
+
+## Audience score (Popcornmeter)
+OMDb only carries the critics' Tomatometer, so the audience score comes from [MDBList](https://mdblist.com/). Get a free API key there (Preferences, API) and enter it under Settings, Online services. NNES looks titles up by their IMDb id, keeps each score for 7 days and uses your own key only (free: 1000 lookups a day). Without a key, titles show "Audience –". Data via MDBList.
 
 ## Build the .exe (Windows)
 Double-click `build.bat`. It needs Node.js and internet, and produces `dist\NNES-1.9.4.exe` (portable, with MediaInfo inside).

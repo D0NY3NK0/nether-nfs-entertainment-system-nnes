@@ -4,7 +4,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const fmtSize = b => b >= 2 ** 40 ? (b / 2 ** 40).toFixed(2) + ' TB' : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + ' GB' : Math.round(b / 2 ** 20) + ' MB';
 const isAdmin = () => S.me && S.me.role === 'admin';
 
-const S = { quota: null, theme: 'nether', perms: null, note: null, me: null, servers: [], sid: null, items: [], view: 'home', scanning: false, err: null,
+const S = { quota: null, theme: 'nether', perms: null, note: null, me: null, servers: [], sid: null, items: [], pop: {}, popKey: undefined, view: 'home', scanning: false, err: null,
   act: { scan: false, meta: null, probe: null }, edit: null, f: { q: '', type: 'all', genre: 'all', quality: 'all', sub: 'all', sort: 'title' } };
 
 const GENRE = { Comedy: '#22d3ee', Horror: '#ef4444', Action: '#fb923c', Adventure: '#f59e0b', Animation: '#f472b6', Crime: '#78716c',
@@ -50,10 +50,31 @@ function logo(px = 4, anim = false) { // nether portal: obsidian frame, purple s
 
 /* ---------- badges ---------- */
 const imdb = v => v == null ? '<span class="na">IMDb &ndash;</span>' : `<span class="imdb" title="IMDb rating"><i>IMDb</i><em>${v.toFixed(1)}</em></span>`;
-const tomato = fresh => fresh
-  ? '<svg viewBox="0 0 20 20"><circle cx="10" cy="11.5" r="7.5" fill="#fa320a"/><path d="M10 4.2c-1.2-2-3.4-2.4-4.6-1.8 1 .5 1.6 1.2 1.9 2-1.6-.3-3 .2-3.8 1.2 1.7-.2 3.3 0 4.5 1 .9-.6 1.5-1.4 2-2.4z" fill="#2e9e3d"/></svg>'
-  : '<svg viewBox="0 0 20 20"><path d="M10 3l2 3.2 3.6-.9-.8 3.6 3.2 2-3 2.3 1 3.6-3.8-.6-2.2 3-2-3-3.8.6 1-3.6-3-2.3 3.2-2-.8-3.6 3.6.9z" fill="#7aa81f" stroke="#4d6d10" stroke-width=".7"/></svg>';
-const rt = v => v == null ? '<span class="na">RT &ndash;</span>' : `<span class="rt" title="Rotten Tomatoes">${tomato(v >= 60)}${v}%</span>`;
+// a popcorn bucket of our own: full for 60% and up, tipped over below that
+const bucket = up => `<svg viewBox="0 0 20 20">${up ? '' : '<g transform="rotate(35 10 12)">'}<g fill="#ffd96a"><circle cx="6.5" cy="6.5" r="2.8"/><circle cx="10" cy="5" r="3"/><circle cx="13.5" cy="6.5" r="2.8"/></g><path d="M4.5 8h11l-1.6 10H6.1z" fill="${up ? '#d8342c' : '#7aa81f'}"/><path d="M7.6 8l.6 10h1.3L9.2 8zM10.9 8l-.3 10h1.3l.7-10z" fill="#fff"/>${up ? '' : '</g>'}</svg>`;
+// the audience score of a title: a number, null (none exists), or undefined (not known yet)
+const popOf = m => (m && m.imdbId ? S.pop[m.imdbId] : undefined);
+const pop = m => { const v = popOf(m); return v == null ? `<span class="na" title="${S.popKey === false ? 'Add an MDBList API key in Settings to see the audience score' : 'No audience score'}">Audience &ndash;</span>` : `<span class="rt" title="Rotten Tomatoes Popcornmeter: what the audience thinks. Data via MDBList">${bucket(v >= 60)}${v}%</span>`; };
+const popAsked = new Set(), popWait = [];
+function wantPop(items) {
+  for (const it of items) {
+    const id = it.meta && it.meta.imdbId;
+    if (id && !popAsked.has(id)) { popAsked.add(id); popWait.push({ id, show: it.type === 'show' }); }
+  }
+  if (popWait.length && !S.popTimer) S.popTimer = setTimeout(async () => {
+    S.popTimer = null;
+    try { const r = await api.pop.get(popWait.splice(0)); S.popKey = r.hasKey; if (!r.hasKey) popAsked.clear(); gotPop(r.scores); } catch { popAsked.clear(); }
+  }, 150);
+}
+function gotPop(scores) {
+  Object.assign(S.pop, scores);
+  if (!Object.keys(scores).length || S.popDraw) return;
+  S.popDraw = setTimeout(() => {
+    S.popDraw = null;
+    if (S.f.sort === 'rt') return drawGrid();                        // the order depends on the scores
+    document.querySelectorAll('article.card').forEach(c => { const it = S.items.find(i => i.id === c.dataset.id), el = c.querySelector('.ratings'); if (it && el) el.innerHTML = imdb((it.meta || {}).imdb) + pop(it.meta); });
+  }, 300);
+}
 const dolbyIcon = '<svg viewBox="0 0 24 12"><path d="M0 0h4a6 6 0 0 1 0 12H0z"/><path d="M24 0h-4a6 6 0 0 0 0 12h4z"/></svg>';
 function audioBadge(a) {
   if (/^DTS/.test(a)) return `<span class="badge a-dts" title="Audio">${esc(a)}</span>`;
@@ -94,7 +115,7 @@ function card(it) {
   <div class="info">
     <h3 title="${esc(it.title)}">${esc(it.title)} <small>${it.year || ''}</small>${m.fuzzy ? ' <span class="fz" title="Loose match. Check it with Assist.">?</span>' : ''}</h3>
     <div class="genres">${(m.genres || []).map(genreChip).join('')}</div>
-    <div class="ratings">${imdb(m.imdb)}${rt(m.rt)}</div>
+    <div class="ratings">${imdb(m.imdb)}${pop(m)}</div>
     <div class="tech">${it.quality ? `<span class="badge q${it.quality}">${it.quality}</span>` : ''}<span class="badge cont">${esc(it.container)}</span>${it.audio.map(audioBadge).join('')}</div>
     <div class="foot"><span class="size">${fmtSize(it.size)}${it.type === 'show' ? ` &middot; ${it.episodes} ep` : ''}</span><span class="flags">${flags(it.subs, it)}</span></div>
   </div></article>`;
@@ -295,7 +316,7 @@ const csvCell = v => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" 
 function exportRows() {
   return filtered().map(it => { const m = it.meta || {}; return {
     Title: it.title, Year: it.year || '', Type: it.type === 'show' ? 'Series' : 'Movie', Genres: (m.genres || []).join(', '),
-    IMDb: m.imdb ?? '', RottenTomatoes: m.rt != null ? m.rt + '%' : '', Quality: it.quality || '', Container: it.container || '',
+    IMDb: m.imdb ?? '', Popcornmeter: popOf(m) != null ? popOf(m) + '%' : '', Quality: it.quality || '', Container: it.container || '',
     Audio: (it.audio || []).join(', '), Episodes: it.type === 'show' ? it.episodes : '', SizeGB: (it.size / 2 ** 30).toFixed(2),
     AudioLanguages: (it.alang || []).map(LANGS.name).join(', '), Subtitles: (it.subs || []).map(LANGS.name).join(', '), IMDbLink: m.imdbId ? 'https://www.imdb.com/title/' + m.imdbId + '/' : '' }; });
 }
@@ -366,6 +387,7 @@ function homeView() {
 
 /* ---------- library ---------- */
 function filtered() {
+  wantPop(S.items);
   const f = S.f, q = f.q.toLowerCase();
   const a = S.items.filter(it => {
     const g = (it.meta && it.meta.genres) || [];
@@ -379,7 +401,7 @@ function filtered() {
   });
   const n = x => x || 0;
   const cmp = { title: (x, y) => x.title.localeCompare(y.title), imdb: (x, y) => n(y.meta && y.meta.imdb) - n(x.meta && x.meta.imdb),
-    rt: (x, y) => n(y.meta && y.meta.rt) - n(x.meta && x.meta.rt), size: (x, y) => y.size - x.size, year: (x, y) => n(y.year) - n(x.year) }[f.sort];
+    rt: (x, y) => n(popOf(y.meta)) - n(popOf(x.meta)), size: (x, y) => y.size - x.size, year: (x, y) => n(y.year) - n(x.year) }[f.sort];
   return a.sort(cmp);
 }
 function libraryView() {
@@ -391,9 +413,10 @@ function libraryView() {
     ${sel('fg', 'Genre', [['all', 'All genres'], ...genres.map(g => [g, g])], f.genre)}
     ${sel('fqq', 'Quality', [['all', 'Any'], ['4K', '4K'], ['1080p', '1080p'], ['720p', '720p'], ['SD', 'SD']], f.quality)}
     ${sel('fs', 'Subtitles', [['all', 'Any'], ...mySubs().map(k => [k, LANGS.name(k)]), ['none', 'None']], f.sub)}
-    ${sel('fo', 'Sort by', [['title', 'Title'], ['imdb', 'IMDb score'], ['rt', 'Rotten Tomatoes'], ['size', 'Size'], ['year', 'Year']], f.sort)}
+    ${sel('fo', 'Sort by', [['title', 'Title'], ['imdb', 'IMDb score'], ['rt', 'Audience score'], ['size', 'Size'], ['year', 'Year']], f.sort)}
     <span class="count" id="cnt"></span><span class="xport"><button class="btn sm" data-export="csv" title="Save the titles shown here as a spreadsheet file">Export CSV</button><button class="btn sm" data-export="html" title="Save the titles shown here as a web page you can share">Export HTML</button></span></div><div id="qb">${quotaBanner()}</div><div class="grid" id="grid"></div>`;
   const bind = (id, key) => $(id).oninput = e => { f[key] = e.target.value; drawGrid(); };
+  $('#view').insertAdjacentHTML('beforeend', '<p class="note">Audience score: Rotten Tomatoes Popcornmeter. Data via <a href="#" data-mdblist>MDBList</a>. IMDb ratings via OMDb.</p>');
   bind('#fq', 'q'); bind('#ft', 'type'); bind('#fg', 'genre'); bind('#fqq', 'quality'); bind('#fs', 'sub'); bind('#fo', 'sort');
   drawGrid();
 }
@@ -464,6 +487,10 @@ async function settingsView() {
     <label class="wide">OMDb API key (free at omdbapi.com)<input name="omdbKey" type="password" value="${esc(set.omdbKey || '')}"></label>
     <label class="wide">Daily OMDb request limit (free key: 1000)<input name="omdbLimit" inputmode="numeric" value="${esc(set.omdbLimit || 1000)}"></label>
     <p class="note wide" id="qnote">${S.quota ? `Used today: ${S.quota.used} of ${S.quota.limit}. Counted from this app only; resets at 00:00 UTC.` : ''}</p>
+  </div></section>
+  <section class="panel"><h2>Audience score (MDBList)</h2><div class="form">
+    <label class="wide">MDBList API key (free at mdblist.com, under Preferences)<input name="mdbKey" type="password" autocomplete="off" value="${esc(set.mdbKey || '')}"></label>
+    <p class="note wide">Shows the Rotten Tomatoes Popcornmeter on your titles. A free key allows 1000 lookups a day; scores are kept for 7 days.</p>
   </div></section>
   <section class="panel"><h2>Subtitles (OpenSubtitles)</h2><div class="form">
     <label class="wide">OpenSubtitles API key (for Find subtitles)<input name="osKey" type="password" autocomplete="off" value="${esc(set.osKey || '')}" placeholder="from opensubtitles.com > API consumers"></label>
@@ -576,7 +603,7 @@ async function settingsView() {
     document.querySelector(`[data-lpsum="${name}"]`).textContent = keys.length ? keys.map(LANGS.name).join(', ') : 'none';
   });
   $('#gf').onsubmit = async ev => {
-    ev.preventDefault(); try { const v = Object.fromEntries(new FormData(ev.target)); await api.settings.set(v); S.subLangs = String(v.subLangs || '').split(',').filter(Boolean); S.audioLangs = String(v.audioLangs || '').split(',').filter(Boolean); refreshView(); toast('Settings saved'); toolStatus(); osStatus(); } catch (err) { toast(err.message, true); }
+    ev.preventDefault(); try { const v = Object.fromEntries(new FormData(ev.target)); await api.settings.set(v); popAsked.clear(); S.popKey = undefined; S.subLangs = String(v.subLangs || '').split(',').filter(Boolean); S.audioLangs = String(v.audioLangs || '').split(',').filter(Boolean); refreshView(); toast('Settings saved'); toolStatus(); osStatus(); } catch (err) { toast(err.message, true); }
   };
   v.onclick = async ev => {
     const tp = ev.target.closest('[data-theme-pick]'); if (tp) return applyTheme(tp.dataset.themePick, true);
@@ -827,6 +854,7 @@ function assistOpen(id) {
   search();
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-assist]'); if (b) assistOpen(b.dataset.assist); });
+document.addEventListener('click', e => { if (e.target.closest('[data-mdblist]')) { e.preventDefault(); api.pop.site(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-export]'); if (b) doExport(b.dataset.export); });
 
 /* ---------- live updates from the backend ---------- */
@@ -842,6 +870,8 @@ api.onFiles(fmQueue);
 // a file dropped outside the upload area must not open in the window
 for (const ev of ['dragover', 'drop']) window.addEventListener(ev, e => e.preventDefault());
 api.onProbeProgress(p => { if (p.sid !== S.sid) return; S.act.probe = p.done < p.total ? p : null; renderAct(); });
+api.onPop(gotPop);
+api.onPopError(m => toast('Audience scores: ' + m, true));
 api.onMetaError(m => { S.act.meta = null; renderAct(); toast('Metadata: ' + m, true); });
 api.onProbeError(m => { S.act.probe = null; renderAct(); toast('Media info: ' + m, true); });
 document.addEventListener('error', e => {
