@@ -424,6 +424,7 @@ async function settingsView() {
     ${s.mode === 'mount' ? `<button class="btn sm" data-act="mount" data-id="${s.id}">Mount</button>` : ''}${s.mode === 'smb' ? `<button class="btn sm" data-act="connect" data-id="${s.id}" title="Sign in to the share with Windows">Connect</button>` : ''}
     <button class="btn sm" data-act="edit" data-id="${s.id}">Edit</button><button class="btn sm danger" data-act="delsrv" data-id="${s.id}">Delete</button></div></div>`).join('') || '<div class="empty">No servers yet</div>';
   v.innerHTML = `<div class="cols">
+  <h2 class="grp">Servers and users</h2>
   <section class="panel"><h2>Servers</h2>${srvRows}</section>
   <section class="panel"><h2>${e && e.id ? 'Edit server' : 'Add server'}</h2><form id="sf" class="form">
     <label>Name<input name="name" value="${val('name')}" required></label><label>Host or IP<span data-only="mount"> (optional with a drive letter)</span><input name="host" id="shost" value="${val('host')}" placeholder="192.168.1.25"></label>
@@ -433,11 +434,11 @@ async function settingsView() {
     <label data-only="smb">User name (optional, for the Connect button)<input name="smbUser" value="${val('smbUser')}" placeholder="leave empty for a share without login"></label>
     <p class="note wide" data-only="smb">NNES reads the share through Windows. Press <b>Connect</b> in the server list to sign in; Windows remembers it. The password is never saved by NNES.</p>
     <label>Sub-folder to scan (optional)<input name="subdir" value="${val('subdir')}" placeholder="Movies"></label>
-    <label data-only="nfs">Mapped drive (used only if Play mode is "mapped drive")<input name="playRoot" value="${val('playRoot')}" placeholder="Z:  (the drive where this share is mounted)"></label>
+    <label data-only="nfs">Mapped drive (used only if Play mode is "mapped drive")<input name="playRoot" value="${val('playRoot')}" placeholder="Z:"></label>
     <label data-only="mount">Windows drive letter (empty = use network path)<input name="drive" value="${val('drive')}" maxlength="2" placeholder="Z"></label>
     <p class="note wide" data-only="mount">Windows already knows the server once a drive letter is mapped, so Host/IP and export path are only needed for a network path (no drive letter) and for the Mount button.</p>
-    <label data-only="nfs">Access as user ID (UID)<input name="nfsUid" value="${val('nfsUid')}" placeholder="blank = Windows anonymous (4294967294)"></label>
-    <label data-only="nfs">Access as group ID (GID)<input name="nfsGid" value="${val('nfsGid')}" placeholder="blank = Windows anonymous (4294967294)"></label>
+    <label data-only="nfs">Access as user ID (UID)<input name="nfsUid" value="${val('nfsUid')}" placeholder="blank = Windows anonymous"></label>
+    <label data-only="nfs">Access as group ID (GID)<input name="nfsGid" value="${val('nfsGid')}" placeholder="blank = Windows anonymous"></label>
     <p class="note wide" data-only="nfs">NFS has no passwords. The server decides by this PC's IP address (its export list) and by the user and group ID NNES claims. Leave both at 0 unless the folder is not readable by everyone; run <code>id username</code> on the server to find a user's IDs. Kerberos (sec=krb5) is not supported.</p>
     <label class="wide">Read codecs, audio and embedded subtitles<select name="probe">${opt('probe', 'client', 'Yes, with MediaInfo (reads only the start of each file)')}${opt('probe', 'off', 'No, guess from file names')}</select></label>
     <div class="acts wide"><button class="btn primary">Save server</button>${e ? '<button type="button" class="btn" data-act="cancel">Cancel</button>' : ''}</div></form></section>
@@ -446,27 +447,44 @@ async function settingsView() {
     <form id="uf" class="form" style="margin-top:14px"><label>Username<input name="n" required></label><label>Password<input name="p" type="password" required minlength="6"></label>
     <label>Role<select name="r"><option value="user">user (read-only)</option><option value="admin">admin</option></select></label>
     <div class="acts" style="align-self:end;margin:0"><button class="btn primary">Add user</button></div></form></section>
+  <h2 class="grp">Appearance and languages</h2>
   ${appearancePanel()}
-  <section class="panel"><h2>Metadata and tools</h2><form id="gf" class="form">
+  <form id="gf" class="gform">
+  <section class="panel"><h2>Languages</h2><div class="form">
+    ${langPicker('subLangs', 'Subtitle languages I want (used for the search, the flags and the filters)', set.subLangs || ['en', 'hr'])}
+    ${langPicker('audioLangs', 'Audio languages I understand without subtitles', set.audioLangs || [])}
+  </div></section>
+  <h2 class="grp">Online services</h2>
+  <section class="panel"><h2>Movie details (OMDb)</h2><div class="form">
     <label class="wide">OMDb API key (free at omdbapi.com)<input name="omdbKey" type="password" value="${esc(set.omdbKey || '')}"></label>
     <label class="wide">Daily OMDb request limit (free key: 1000)<input name="omdbLimit" inputmode="numeric" value="${esc(set.omdbLimit || 1000)}"></label>
     <p class="note wide" id="qnote">${S.quota ? `Used today: ${S.quota.used} of ${S.quota.limit}. Counted from this app only; resets at 00:00 UTC.` : ''}</p>
-    <div class="wide toolbox"><span id="toolst">Checking for MediaInfo...</span><button type="button" class="btn sm" id="tooldl" hidden>Download MediaInfo</button></div>
+  </div></section>
+  <section class="panel"><h2>Subtitles (OpenSubtitles)</h2><div class="form">
     <label class="wide">OpenSubtitles API key (for Find subtitles)<input name="osKey" type="password" autocomplete="off" value="${esc(set.osKey || '')}" placeholder="from opensubtitles.com > API consumers"></label>
+    <h3 class="sub">Your account (optional: raises the daily limit from 5 to 20)</h3>
     <label>OpenSubtitles user name (optional)<input name="osUser" autocomplete="off" value="${esc(set.osUser || '')}" placeholder="raises the daily limit"></label>
-    ${langPicker('subLangs', 'Subtitle languages I want (used for the search, the flags and the filters)', set.subLangs || ['en', 'hr'])}
-    ${langPicker('audioLangs', 'Audio languages I understand without subtitles', set.audioLangs || [])}
     <label>Daily download limit<input name="osLimit" inputmode="numeric" value="${esc(set.osLimit || '')}" placeholder="empty = 5, or 20 signed in"></label>
-    <div class="wide toolbox"><span id="osst">Checking OpenSubtitles...</span></div>
     <div class="wide toolbox"><input id="ospw" type="password" autocomplete="off" placeholder="OpenSubtitles password"><label class="inl"><input type="checkbox" id="osrem"> Remember (encrypted by Windows)</label><button type="button" class="btn sm" id="ossign">Sign in</button><button type="button" class="btn sm" id="ostest" title="Free: checks the API key and your account, no download is used">Test</button><button type="button" class="btn sm" id="ossout" hidden>Sign out</button></div>
+    <div class="wide toolbox"><span id="osst">Checking OpenSubtitles...</span></div>
+  </div></section>
+  <h2 class="grp">This PC</h2>
+  <section class="panel"><h2>Playback</h2><div class="form">
     <label class="wide">Play mode<select name="playMode"><option value="stream"${set.playMode !== 'drive' ? ' selected' : ''}>Stream over NFS through NNES (default)</option><option value="drive"${set.playMode === 'drive' ? ' selected' : ''}>Use the mapped drive set on the server (Edit server &gt; Mapped drive for Play)</option></select></label>
     <label class="wide">Video player for the Play button (optional)<input name="playerPath" value="${esc(set.playerPath || '')}" placeholder="C:\\Program Files\\VideoLAN\\VLC\\vlc.exe"></label>
     <div class="wide toolbox"><span id="playst">Checking for a video player...</span><button type="button" class="btn sm" id="playpick">Choose player...</button></div>
-    <label>Updates<select name="updateAuto"><option value="on"${set.updateAuto !== 'off' ? ' selected' : ''}>Look for a new version when NNES starts</option><option value="off"${set.updateAuto === 'off' ? ' selected' : ''}>Never look automatically</option></select></label>
-    <label>Update channel<select name="updateChannel"><option value="stable"${set.updateChannel !== 'beta' ? ' selected' : ''}>Stable releases only</option><option value="beta"${set.updateChannel === 'beta' ? ' selected' : ''}>Also pre-releases (beta)</option></select></label>
-    <div class="wide toolbox"><span id="updst">${updStatus(S.upd || { state: 'idle', current: '' })}</span><button type="button" class="btn sm" id="updcheck">Check for updates</button></div>
+  </div></section>
+  <section class="panel"><h2>Media info</h2><div class="form">
+    <div class="wide toolbox"><span id="toolst">Checking for MediaInfo...</span><button type="button" class="btn sm" id="tooldl" hidden>Download MediaInfo</button></div>
     <label class="wide">Use a different MediaInfo.exe or ffprobe.exe (optional)<input name="probeTool" value="${esc(set.probeTool || '')}" placeholder="C:\\tools\\MediaInfo\\MediaInfo.exe"></label>
-    <div class="acts wide"><button class="btn primary">Save</button><button type="button" class="btn" data-act="clearcache">Clear poster and rating cache</button><button type="button" class="btn" data-act="clearprobe">Clear media info cache</button></div></form></section></div>`;
+  </div></section>
+  <section class="panel"><h2>Updates</h2><div class="form">
+    <label class="wide">Look for updates<select name="updateAuto"><option value="on"${set.updateAuto !== 'off' ? ' selected' : ''}>Check when NNES starts</option><option value="off"${set.updateAuto === 'off' ? ' selected' : ''}>Never (check by hand)</option></select></label>
+    <label class="wide">Update channel<select name="updateChannel"><option value="stable"${set.updateChannel !== 'beta' ? ' selected' : ''}>Stable releases only</option><option value="beta"${set.updateChannel === 'beta' ? ' selected' : ''}>Stable and beta</option></select></label>
+    <div class="wide toolbox"><span id="updst">${updStatus(S.upd || { state: 'idle', current: '' })}</span><button type="button" class="btn sm" id="updcheck">Check for updates</button></div>
+  </div></section>
+  <div class="savebar"><button class="btn primary">Save</button><button type="button" class="btn" data-act="clearcache">Clear poster and rating cache</button><button type="button" class="btn" data-act="clearprobe">Clear media info cache</button></div>
+  </form></div>`;
   const syncMode = () => { document.querySelectorAll('[data-only]').forEach(el => { el.style.display = el.dataset.only.split(' ').includes($('#smode').value) ? '' : 'none'; }); $('#shost').required = $('#smode').value !== 'mount'; };
   $('#smode').onchange = syncMode; syncMode();
   const toolStatus = async () => {
