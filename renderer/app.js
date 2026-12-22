@@ -54,7 +54,7 @@ const imdb = v => v == null ? '<span class="na">IMDb &ndash;</span>' : `<span cl
 const bucket = up => `<svg viewBox="0 0 20 20">${up ? '' : '<g transform="rotate(35 10 12)">'}<g fill="#ffd96a"><circle cx="6.5" cy="6.5" r="2.8"/><circle cx="10" cy="5" r="3"/><circle cx="13.5" cy="6.5" r="2.8"/></g><path d="M4.5 8h11l-1.6 10H6.1z" fill="${up ? '#d8342c' : '#7aa81f'}"/><path d="M7.6 8l.6 10h1.3L9.2 8zM10.9 8l-.3 10h1.3l.7-10z" fill="#fff"/>${up ? '' : '</g>'}</svg>`;
 // the audience score of a title: a number, null (none exists), or undefined (not known yet)
 const popOf = m => (m && m.imdbId ? S.pop[m.imdbId] : undefined);
-const pop = m => { const v = popOf(m); return v == null ? `<span class="na" title="${S.popKey === false ? 'Add an MDBList API key in Settings to see the audience score' : 'No audience score'}">Audience &ndash;</span>` : `<span class="rt" title="Rotten Tomatoes Popcornmeter: what the audience thinks. Data via MDBList">${bucket(v >= 60)}${v}%</span>`; };
+const pop = m => { const v = popOf(m); return v == null ? `<span class="na popwhy" title="${S.popKey === false ? 'Add an MDBList API key in Settings to see the audience score' : 'No audience score yet. Click to find out why'}">Audience &ndash;</span>` : `<span class="rt" title="Rotten Tomatoes Popcornmeter: what the audience thinks. Data via MDBList">${bucket(v >= 60)}${v}%</span>`; };
 const popAsked = new Set(), popWait = [];
 function wantPop(items) {
   for (const it of items) {
@@ -866,6 +866,13 @@ function assistOpen(id) {
   search();
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-assist]'); if (b) assistOpen(b.dataset.assist); });
+// clicking "Audience –" asks MDBList about that one title and shows the answer
+document.addEventListener('click', async e => {
+  const el = e.target.closest('.popwhy'); if (!el) return;
+  e.stopPropagation();                                                   // not a click on the card
+  const card = el.closest('[data-id]'), it = card && S.items.find(i => i.id === card.dataset.id); if (!it) return;
+  try { const r = await api.pop.check((it.meta || {}).imdbId || '', it.type === 'show'); toast(it.title + ': ' + r.message, r.v == null); } catch (err) { toast(err.message, true); }
+}, true);
 document.addEventListener('click', e => { if (e.target.closest('[data-mdblist]')) { e.preventDefault(); api.pop.site(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-export]'); if (b) doExport(b.dataset.export); });
 

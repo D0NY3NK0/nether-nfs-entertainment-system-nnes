@@ -2,7 +2,7 @@
 /* Rotten Tomatoes audience score (Popcornmeter) through MDBList, with the person's own key. Looked up by IMDb id and
    cached for 7 days, which is the longest MDBList allows for personal use. */
 const https = require('https');
-const KEEP = 7 * 864e5;
+const KEEP = 7 * 864e5, KEEP_NONE = 864e5;                 // a missing score is asked for again the next day
 
 const defaultGet = url => new Promise((res, rej) => {
   https.get(url, { timeout: 10000, headers: { 'User-Agent': 'NNES' } }, r => {
@@ -21,7 +21,7 @@ async function lookup(get, key, id, type) {
   const r = await get(`https://api.mdblist.com/imdb/${type}/${encodeURIComponent(id)}?apikey=${encodeURIComponent(key)}`);
   const body = r.body || {}, said = String(body.error || body.message || body.detail || '').slice(0, 120);
   if (r.status === 200 && Array.isArray(body.ratings)) return { v: scoreOf(body), s: body.ratings.map(x => x && x.source) };
-  if (r.status === 404) return { v: null };
+  if (r.status === 404) return { v: null, s: null };
   const limit = r.status === 429 || /limit/i.test(said), refused = r.status === 401 || r.status === 403 || /api ?key/i.test(said);
   const e = new Error(limit ? 'MDBList limit reached' + (said ? ` (${said})` : '') : refused ? 'MDBList does not accept the API key. Check it in Settings.'
     : `MDBList answered with error ${r.status}${said ? ': ' + said : ''}`);
@@ -34,7 +34,7 @@ function make({ store, save, key, send, get = defaultGet }) {
   const queue = new Map();
   let running = false, pauseUntil = 0, lastKey = '', timer = null, problem = '';
   // "no score" entries from 1.20.0 (without ok) may have been error messages: ask again
-  const fresh = id => { const e = store()[id]; return !!e && Date.now() - e.at < KEEP && (e.v != null || e.ok === 1); };
+  const fresh = id => { const e = store()[id]; return !!e && (e.v != null ? Date.now() - e.at < KEEP : e.ok === 1 && Date.now() - e.at < KEEP_NONE); };
   const status = () => send('pop-status', { waiting: queue.size, problem, until: pauseUntil });
   const later = ms => { pauseUntil = Date.now() + ms; clearTimeout(timer); timer = setTimeout(work, ms + 100); if (timer.unref) timer.unref(); };
   async function work() {
@@ -64,6 +64,18 @@ function make({ store, save, key, send, get = defaultGet }) {
     } finally { running = false; if (n) save(); status(); }
   }
   return {
+    // the person clicked one title without a score: ask now and say what came back
+    async check(id, show) {
+      if (!key()) return { message: 'Add an MDBList API key in Settings first.' };
+      if (!/^tt\d{5,10}$/.test(String(id))) return { message: 'This title is not matched to IMDb. Use Assist to match it.' };
+      try {
+        const { v, s } = await lookup(get, key(), id, show ? 'show' : 'movie');
+        store()[id] = v == null ? { v, at: Date.now(), ok: 1, s } : { v, at: Date.now() };
+        queue.delete(id); problem = ''; save(); send('pop', { [id]: v }); status();
+        return { v, message: v != null ? `Audience score: ${v}%` : s ? `MDBList has no audience score for ${id}. It sent: ${s.join(', ') || 'no ratings at all'}.`
+          : `MDBList does not know ${id} as a ${show ? 'series' : 'movie'}.` };
+      } catch (e) { return { message: `${id}: ${e.message}` }; }
+    },
     want(list) {
       const k = key(), out = {};
       if (k !== lastKey) { lastKey = k; pauseUntil = 0; problem = ''; }          // a new key is tried at once

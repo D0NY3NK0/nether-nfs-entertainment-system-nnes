@@ -391,6 +391,7 @@ async function enrich(sid, items, token) {
 // Audience score (Popcornmeter) from MDBList, asked for by the window as titles appear
 const popcorn = require('./mdblist').make({ store: () => mem('popcorn.json'), save: () => flush('popcorn.json'), key: () => rd('settings.json', {}).mdbKey || '', send });
 H('pop:get', 'user', list => ({ scores: popcorn.want(list), hasKey: !!rd('settings.json', {}).mdbKey }));
+H('pop:check', 'user', (id, show) => popcorn.check(id, !!show));
 H('pop:site', 'user', () => shell.openExternal('https://mdblist.com/').then(() => true));
 
 // Assist: manual search and choice (admin only). Choices are stored per library item and survive rescans.
