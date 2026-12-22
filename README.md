@@ -60,6 +60,8 @@ The **Files** tab shows folders, videos and subtitles of the library root: New f
 Both run on this PC. The helper program is downloaded on first use (FFmpeg LGPL build by BtbN, about 180 MB; aria2, GPL), only when you press Download.
 - **Convert to EAC3:** DTS, TrueHD, FLAC and PCM tracks become EAC3 (640 kbps for multichannel); everything else is copied. Atmos/DTS:X effects are lost and 7.1 becomes 5.1.
   Keeps the original by default; "Replace" moves it to the Recycle bin. Needs free space on the PC of about twice the file size.
+- **Torrent (off by default, v1.19):** an admin turns it on in Settings after accepting a legal warning. The publisher of NNES provides no content and, to the
+  extent the law allows, is not responsible for how the feature is used.
 - **Torrent:** magnet links or `.torrent` files that you provide (no search). Downloads to the PC, then uploads only videos and subtitles; no seeding after completion.
   Only download what you have the right to. Peers can see your IP address.
 

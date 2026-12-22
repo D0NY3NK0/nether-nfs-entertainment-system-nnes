@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('api', {
     connect: (id, user, pw) => call('servers:connect', id, user, pw),
     status: id => call('servers:status', id)
   },
+  torrents: (on, accepted) => call('torrents:set', on, accepted),
   settings: {
     get: () => call('settings:get'),
     set: s => call('settings:set', s),

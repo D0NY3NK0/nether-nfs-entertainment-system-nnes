@@ -488,6 +488,9 @@ async function settingsView() {
     <label class="wide">Update channel<select name="updateChannel"><option value="stable"${set.updateChannel !== 'beta' ? ' selected' : ''}>Stable releases only</option><option value="beta"${set.updateChannel === 'beta' ? ' selected' : ''}>Stable and beta</option></select></label>
     <div class="wide toolbox"><span id="updst">${updStatus(S.upd || { state: 'idle', current: '' })}</span><button type="button" class="btn sm" id="updcheck">Check for updates</button></div>
   </div></section>
+  <section class="panel"><h2>Torrent downloads (optional)</h2><div class="form">
+    <div class="wide toolbox"><span id="torst">${set.torrents ? `On. Terms accepted by ${esc(set.torrents.by)} on ${new Date(set.torrents.at).toLocaleDateString()}.` : 'Off. The Torrent button is not shown.'}</span><button type="button" class="btn sm" id="torbtn">${set.torrents ? 'Turn off' : 'Turn on...'}</button></div>
+  </div></section>
   <div class="savebar"><button class="btn primary">Save</button><button type="button" class="btn" data-act="clearcache">Clear poster and rating cache</button><button type="button" class="btn" data-act="clearprobe">Clear media info cache</button></div>
   </form></div>`;
   const syncMode = () => { document.querySelectorAll('[data-only]').forEach(el => { el.style.display = el.dataset.only.split(' ').includes($('#smode').value) ? '' : 'none'; }); $('#shost').required = $('#smode').value !== 'mount'; };
@@ -499,6 +502,23 @@ async function settingsView() {
     el.className = t.error ? 'bad' : 'good'; b.hidden = !t.error;
   };
   toolStatus();
+  // applied at once, without the Save button, and without redrawing the other fields
+  let torOn = !!set.torrents;
+  const torShow = () => { $('#torst').textContent = torOn ? 'On. The Torrent button is in the Files tab.' : 'Off. The Torrent button is not shown.'; $('#torbtn').textContent = torOn ? 'Turn off' : 'Turn on...'; };
+  const torSet = async (on, accepted) => { try { torOn = await api.torrents(on, accepted); torShow(); toast(torOn ? 'Torrent downloads turned on' : 'Torrent downloads turned off'); } catch (err) { toast(err.message, true); } };
+  $('#torbtn').onclick = () => {
+    if (torOn) return torSet(false);
+    const M = openModal(`${head('Legal warning', false)}<div class="warn"><b>Read this before turning torrent downloads on.</b><br><br>
+      Downloading or sharing copyrighted films, series, subtitles or other material without the permission of the rights holder is illegal in many countries and can lead to fines or legal action. While a torrent downloads, parts of it are also uploaded to others, and they can see your IP address.<br><br>
+      This feature is for material you have the right to download. You alone are responsible for what you download and share and for following the laws that apply to you.<br><br>
+      NNES is provided "as is", without warranty. The publisher of NNES does not provide, index or recommend any content and, to the extent the law allows, is not responsible or liable for any use of this feature or for its consequences.</div>
+      <label class="inl"><input type="checkbox" id="toragree"> I have read this, I accept it, and I take responsibility for my downloads.</label>
+      <div class="acts"><button class="btn primary" id="toron" disabled>Turn on</button><button type="button" class="btn" data-do="close">Cancel</button></div>`);
+    const box = M.dlg.querySelector('#toragree'), go_ = M.dlg.querySelector('#toron');
+    box.onchange = () => { go_.disabled = !box.checked; };
+    M.dlg.querySelector('[data-do]').onclick = M.close;
+    go_.onclick = () => { M.close(); torSet(true, true); };
+  };
   $('#updcheck').onclick = () => { renderUpdate({ ...(S.upd || {}), state: 'checking' }); api.update.check().then(renderUpdate, err => toast(err.message, true)); };
   api.update.state().then(renderUpdate, () => {});
   api.play.status().then(p => { const el = $('#playst'); if (el) el.innerHTML = p.found ? `Play button uses: ${esc(p.name)}<code class="path">${esc(p.path)}</code>` : 'No video player found. Install VLC (free) or choose another player.'; }, () => {});

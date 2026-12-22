@@ -29,6 +29,7 @@ function filesView() {
   el.ondrop = e => { e.preventDefault(); el.classList.remove('drop'); fmUpload([...e.dataTransfer.files].map(x => api.files.pathOf(x))); };
   if (FM.sid !== S.sid) { FM.sid = S.sid; FM.dir = ''; FM.data = null; }
   api.files.queue().then(fmQueue, () => {});
+  api.files.tools().then(t => { FM.torrents = t.torrents; fmDraw(); }, () => {});
   fmLoad(FM.dir);
 }
 function fmDraw() {
@@ -45,7 +46,7 @@ function fmDraw() {
   const sel = idle && n > 0, vid = idle && [...FM.sel].some(fmIsVideo), here = idle && !!d;
   el.innerHTML = `<div class="fmbar">${b('up', 'Up', !!FM.dir && !FM.loading)}${b('refresh', 'Refresh', !FM.loading)}<span class="gap"></span>
       ${b('mkdir', 'New folder', here)}${b('rename', 'Rename', idle && n === 1)}${b('copy', 'Copy to...', sel)}${b('move', 'Move to...', sel)}${b('delete', 'Delete', sel, 'danger')}</div>
-    <div class="fmbar">${b('upfiles', 'Upload files', here)}${b('upfolder', 'Upload folder', here)}${b('download', 'Download', !FM.busy && !FM.loading && n > 0)}${b('torrent', 'Torrent', here)}<span class="sep"></span>
+    <div class="fmbar">${b('upfiles', 'Upload files', here)}${b('upfolder', 'Upload folder', here)}${b('download', 'Download', !FM.busy && !FM.loading && n > 0)}${FM.torrents ? b('torrent', 'Torrent', here) : ''}<span class="sep"></span>
       ${b('convert', 'Convert to EAC3', vid)}${b('batch', 'Batch rename', here)}${b('tidy', 'Tidy up', here)}<span class="gap"></span>${b('log', 'Activity', idle)}${b('bin', 'Recycle bin', idle)}</div>
     <div class="crumbs">${crumbs}</div>
     ${ro ? '<p class="warn">This server is read-only for this PC, so files cannot be changed.</p>' : ''}

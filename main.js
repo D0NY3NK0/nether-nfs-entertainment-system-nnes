@@ -616,7 +616,23 @@ async function convertJob(f, job, hooks) {
   await note(f, 'convert', text);
   await rmDir(dir);
 }
+// off until an admin of this PC reads the warning and accepts it
+const TERMS = 1;
+const torrentsOn = () => { const t = rd('settings.json', {}).torrents; return !!(t && t.terms === TERMS); };
+const needTorrents = () => { if (!torrentsOn()) throw new Error('Torrent downloads are turned off. An admin can turn them on in Settings.'); };
+H('torrents:set', 'admin', (on, accepted) => {
+  const next = { ...rd('settings.json', {}) };
+  if (on) {
+    if (accepted !== true) throw new Error('Accept the warning to turn torrent downloads on');
+    next.torrents = { terms: TERMS, at: new Date().toISOString(), by: session.name };
+  } else {
+    delete next.torrents;
+    for (const j of transfers().view()) if (j.type === 'torrent' && (j.status === 'running' || j.status === 'queued')) transfers().stop(j.id);
+  }
+  wr('settings.json', next); return !!on;
+});
 async function torrentJob(job, hooks) {
+  needTorrents();
   const aria = extraTool('aria2', 'aria2c.exe', 'NNES_ARIA2');
   if (!aria) throw new Error('aria2 is not installed');
   const dir = jobDir(job.work);
@@ -733,8 +749,8 @@ H('fm:download', 'admin', async (sid, paths, withSubs) => {
   const p = await withFs(getServer(sid), async f => (await fsops.inspect(f, rels(paths), !!withSubs)).paths);
   return transfers().add({ sid, type: 'download', paths: p, localDir: r.filePaths[0], title: 'Download ' + (p.length === 1 ? p[0].split('/').pop() : p.length + ' items') });
 });
-H('fm:tools', 'admin', () => ({ ffmpeg: !!ffTools(), aria2: !!extraTool('aria2', 'aria2c.exe', 'NNES_ARIA2') }));
-H('fm:getTool', 'admin', async name => { await tools.installExtra(name, toolDir(name)); return true; });
+H('fm:tools', 'admin', () => ({ torrents: torrentsOn(), ffmpeg: !!ffTools(), aria2: !!extraTool('aria2', 'aria2c.exe', 'NNES_ARIA2') }));
+H('fm:getTool', 'admin', async name => { if (name === 'aria2') needTorrents(); await tools.installExtra(name, toolDir(name)); return true; });
 H('fm:convert', 'admin', async (sid, paths, replace) => {
   needWrite(sid);
   if (!ffTools()) throw new Error('FFmpeg is not installed');
@@ -749,6 +765,7 @@ H('fm:pickTorrent', 'admin', async () => {
   return r.canceled ? null : r.filePaths[0];
 });
 H('fm:torrent', 'admin', (sid, text, dest) => {
+  needTorrents();
   needWrite(sid);
   if (!extraTool('aria2', 'aria2c.exe', 'NNES_ARIA2')) throw new Error('aria2 is not installed');
   const s = conv.source(text), work = crypto.randomBytes(8).toString('hex');
