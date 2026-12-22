@@ -155,6 +155,9 @@ main{padding:22px 24px 40px;max-width:1700px;margin:0 auto}
 .rt{display:inline-flex;align-items:center;gap:5px;font-weight:700}
 .rt svg{width:17px;height:17px}
 .na{color:var(--mut)}
+.nnes{font-weight:700;font-size:11px;padding:1px 5px;border:2px solid;white-space:nowrap;background:#140c10}
+.t-netherite{color:#d9a7ff;border-color:#8a4fc0}.t-diamond{color:#5ff2ea;border-color:#2bb8b1}.t-gold{color:#ffd84a;border-color:#c99d12}.t-iron{color:#e6e6e6;border-color:#8f8f8f}.t-stone{color:#a39a96;border-color:#5d5552}
+.ratings{flex-wrap:wrap}
 .badge{font-size:11px;font-weight:700;padding:1px 6px;border:2px solid #000;text-shadow:1px 1px #000;color:#fff;display:inline-flex;align-items:center;gap:4px}
 .q4K{background:linear-gradient(#e7b933,#a87b0c);color:#1a1000;text-shadow:none}
 .q1080p{background:#2563eb}.q720p{background:#0e7490}.qSD{background:#6b7280}

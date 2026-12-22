@@ -16,13 +16,15 @@ const scoreOf = body => {
   const raw = r ? (r.value != null ? r.value : r.score) : null, v = raw == null || raw === '' ? NaN : Number(raw);
   return Number.isFinite(v) && v >= 0 && v <= 100 ? Math.round(v) : null;
 };
+// only a YouTube page is ever opened, whatever the reply says
+const trailerOf = u => (/^https:\/\/(www\.youtube\.com\/watch\?v=|youtube\.com\/watch\?v=|youtu\.be\/)[\w-]{6,20}$/.test(String(u || '')) ? String(u) : null);
 // one score: { v } (null when MDBList has none). Errors with .stop end the run; others only skip that title.
 // Only a real answer about the title may be cached: an error message sent with status 200 is not "no score".
 async function lookup(get, key, id, type, count = () => {}) {
   const r = await get(`https://api.mdblist.com/imdb/${type}/${encodeURIComponent(id)}?apikey=${encodeURIComponent(key)}`);
   count(r);
   const body = r.body || {}, said = String(body.error || body.message || body.detail || '').slice(0, 120);
-  if (r.status === 200 && Array.isArray(body.ratings)) return { v: scoreOf(body), s: body.ratings.map(x => x && x.source) };
+  if (r.status === 200 && Array.isArray(body.ratings)) return { v: scoreOf(body), s: body.ratings.map(x => x && x.source), t: trailerOf(body.trailer) };
   if (r.status === 404) return { v: null, s: null };
   const limit = r.status === 429 || /limit/i.test(said), refused = r.status === 401 || r.status === 403 || /api ?key/i.test(said);
   const e = new Error(limit ? 'MDBList limit reached' + (said ? ` (${said})` : '') : refused ? 'MDBList does not accept the API key. Check it in Settings.'
@@ -58,8 +60,8 @@ function make({ store, save, key, send, usage = () => ({}), saveUsage = () => {}
         if (!key() || tried.has(id)) break;                            // a skipped title went to the back: next round
         tried.add(id);
         try {
-          const { v, s } = await lookup(get, key(), id, type, count);
-          store()[id] = v == null ? { v, at: Date.now(), ok: 1, s } : { v, at: Date.now() };
+          const { v, s, t } = await lookup(get, key(), id, type, count);
+          store()[id] = v == null ? { v, at: Date.now(), ok: 1, s, t } : { v, at: Date.now(), t };
           queue.delete(id); inARow = 0; problem = '';
           send('pop', { [id]: v });
           if (++n % 20 === 0) save();
@@ -76,13 +78,19 @@ function make({ store, save, key, send, usage = () => ({}), saveUsage = () => {}
   }
   return {
     quota,
+    // the trailer MDBList knows for a title; asked once if the saved answer is from before trailers were kept
+    async trailer(id, show) {
+      if (!/^tt\d{5,10}$/.test(String(id))) return null;
+      if ((!store()[id] || store()[id].t === undefined) && key() && Date.now() >= pauseUntil) await this.check(id, show);
+      return (store()[id] && store()[id].t) || null;
+    },
     // the person clicked one title without a score: ask now and say what came back
     async check(id, show) {
       if (!key()) return { message: 'Add an MDBList API key in Settings first.' };
       if (!/^tt\d{5,10}$/.test(String(id))) return { message: 'This title is not matched to IMDb. Use Assist to match it.' };
       try {
-        const { v, s } = await lookup(get, key(), id, show ? 'show' : 'movie', count);
-        store()[id] = v == null ? { v, at: Date.now(), ok: 1, s } : { v, at: Date.now() };
+        const { v, s, t } = await lookup(get, key(), id, show ? 'show' : 'movie', count);
+        store()[id] = v == null ? { v, at: Date.now(), ok: 1, s, t } : { v, at: Date.now(), t };
         queue.delete(id); problem = ''; save(); send('pop', { [id]: v }); status();
         return { v, message: v != null ? `Audience score: ${v}%` : s ? `MDBList has no audience score for ${id}. It sent: ${s.join(', ') || 'no ratings at all'}.`
           : `MDBList does not know ${id} as a ${show ? 'series' : 'movie'}.` };
@@ -101,4 +109,4 @@ function make({ store, save, key, send, usage = () => ({}), saveUsage = () => {}
     }
   };
 }
-module.exports = { make, scoreOf, lookup };
+module.exports = { make, scoreOf, lookup, trailerOf };

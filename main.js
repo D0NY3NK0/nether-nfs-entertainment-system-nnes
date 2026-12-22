@@ -393,6 +393,15 @@ const popcorn = require('./mdblist').make({ store: () => mem('popcorn.json'), sa
 H('pop:get', 'user', list => ({ scores: popcorn.want(list), hasKey: !!rd('settings.json', {}).mdbKey, quota: popcorn.quota() }));
 H('pop:quota', 'user', () => popcorn.quota());
 H('pop:check', 'user', (id, show) => popcorn.check(id, !!show));
+// "Play trailer": opened in the person's browser. Without a known trailer, a YouTube search for it.
+H('trailer:open', 'user', async (title, year, show, imdbId) => {
+  const name = String(title || '').slice(0, 200);
+  if (!name) throw new Error('No title');
+  const known = await popcorn.trailer(imdbId, !!show).catch(() => null);
+  const url = known || 'https://www.youtube.com/results?search_query=' + encodeURIComponent(`${name} ${parseInt(year, 10) || ''} official trailer`);
+  await shell.openExternal(url);
+  return { found: !!known };
+});
 H('pop:site', 'user', () => shell.openExternal('https://mdblist.com/').then(() => true));
 
 // Assist: manual search and choice (admin only). Choices are stored per library item and survive rescans.

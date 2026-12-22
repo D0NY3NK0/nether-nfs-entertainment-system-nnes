@@ -55,6 +55,39 @@ const bucket = up => `<svg viewBox="0 0 20 20">${up ? '' : '<g transform="rotate
 // the audience score of a title: a number, null (none exists), or undefined (not known yet)
 const popOf = m => (m && m.imdbId ? S.pop[m.imdbId] : undefined);
 const pop = m => { const v = popOf(m); return v == null ? `<span class="na popwhy" title="${S.popKey === false ? 'Add an MDBList API key in Settings to see the audience score' : 'No audience score yet. Click to find out why'}">Audience &ndash;</span>` : `<span class="rt" title="Rotten Tomatoes Popcornmeter: what the audience thinks. Data via MDBList">${bucket(v >= 60)}${v}%</span>`; };
+// NNES score: our own mix of the two
+const scoreOf = m => NNES_SCORE.nnesScore(m && m.imdb, popOf(m));
+const nnes = m => { const s = scoreOf(m); return s ? `<span class="nnes t-${s.tier.toLowerCase()}" title="${esc(`NNES score ${s.v} of 100: ${s.tier}. 60% IMDb + 40% audience.${s.partial ? ' Only one of the two is known, so it is used alone.' : ''}`)}">NNES ${s.v}${s.partial ? '*' : ''}</span>` : ''; };
+const ratings = m => imdb((m || {}).imdb) + pop(m) + nnes(m);
+function playTrailer(it) {
+  const m = it.meta || {};
+  api.trailer(m.title || it.title, m.year || it.year, it.type === 'show', m.imdbId || '')
+    .then(r => toast(r.found ? 'Opening the trailer in your browser' : 'Opening a YouTube search for the trailer'), e => toast(e.message, true));
+}
+// "Pick me something": a random title from what the filters show now
+const picked = new Set();
+function pickDialog() {
+  const M = openModal(); let cur = null;
+  const show = () => {
+    const list = filtered();
+    cur = NNES_SCORE.pickOne(list, i => (scoreOf(i.meta) || {}).v, picked);
+    if (!cur) return M.set(`${head('Pick me something')}<p class="note">No title matches your filters. Loosen them and try again.</p>`);
+    const m = cur.meta || {};
+    M.set(`${head('Tonight: ' + cur.title + (cur.year ? ' (' + cur.year + ')' : ''))}
+      <div class="menu"><div class="poster">${m.poster ? `<img referrerpolicy="no-referrer" src="${esc(m.poster)}" alt="">` : `<div class="noposter">${esc(cur.title)}</div>`}</div>
+      <div>${m.plot ? `<p class="plot">${esc(m.plot)}</p>` : ''}<div class="genres">${(m.genres || []).map(genreChip).join('')}</div>
+      <div class="ratings">${ratings(m)}</div><p class="note">${cur.type === 'show' ? 'Series, ' + cur.episodes + ' episodes' : 'Movie'}${cur.quality ? ' &middot; ' + esc(cur.quality) : ''} &middot; picked from ${list.length} title${list.length === 1 ? '' : 's'}</p>
+      <div class="acts"><button class="btn primary" data-pick="again">Pick another</button><button class="btn" data-pick="trailer">&#9654; Play trailer</button><button class="btn" data-pick="open">Details and Play</button></div></div></div>`);
+  };
+  M.dlg.addEventListener('click', e => {
+    const b = e.target.closest('[data-pick]'); if (!b) return;
+    if (b.dataset.pick === 'again') show();
+    else if (b.dataset.pick === 'trailer') playTrailer(cur);
+    else { M.close(); itemMenu(cur.id); }
+  });
+  show();
+}
+document.addEventListener('click', e => { if (e.target.closest('[data-pickme]')) pickDialog(); });
 const popAsked = new Set(), popWait = [];
 function wantPop(items) {
   for (const it of items) {
@@ -82,8 +115,8 @@ function gotPop(scores) {
   if (!Object.keys(scores).length || S.popDraw) return;
   S.popDraw = setTimeout(() => {
     S.popDraw = null;
-    if (S.f.sort === 'rt') return drawGrid();                        // the order depends on the scores
-    document.querySelectorAll('article.card').forEach(c => { const it = S.items.find(i => i.id === c.dataset.id), el = c.querySelector('.ratings'); if (it && el) el.innerHTML = imdb((it.meta || {}).imdb) + pop(it.meta); });
+    if (S.f.sort === 'rt' || S.f.sort === 'nnes') return drawGrid();                        // the order depends on the scores
+    document.querySelectorAll('article.card').forEach(c => { const it = S.items.find(i => i.id === c.dataset.id), el = c.querySelector('.ratings'); if (it && el) el.innerHTML = ratings(it.meta); });
   }, 300);
 }
 const dolbyIcon = '<svg viewBox="0 0 24 12"><path d="M0 0h4a6 6 0 0 1 0 12H0z"/><path d="M24 0h-4a6 6 0 0 0 0 12h4z"/></svg>';
@@ -126,7 +159,7 @@ function card(it) {
   <div class="info">
     <h3 title="${esc(it.title)}">${esc(it.title)} <small>${it.year || ''}</small>${m.fuzzy ? ' <span class="fz" title="Loose match. Check it with Assist.">?</span>' : ''}</h3>
     <div class="genres">${(m.genres || []).map(genreChip).join('')}</div>
-    <div class="ratings">${imdb(m.imdb)}${pop(m)}</div>
+    <div class="ratings">${ratings(m)}</div>
     <div class="tech">${it.quality ? `<span class="badge q${it.quality}">${it.quality}</span>` : ''}<span class="badge cont">${esc(it.container)}</span>${it.audio.map(audioBadge).join('')}</div>
     <div class="foot"><span class="size">${fmtSize(it.size)}${it.type === 'show' ? ` &middot; ${it.episodes} ep` : ''}</span><span class="flags">${flags(it.subs, it)}</span></div>
   </div></article>`;
@@ -339,7 +372,7 @@ const csvCell = v => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" 
 function exportRows() {
   return filtered().map(it => { const m = it.meta || {}; return {
     Title: it.title, Year: it.year || '', Type: it.type === 'show' ? 'Series' : 'Movie', Genres: (m.genres || []).join(', '),
-    IMDb: m.imdb ?? '', Popcornmeter: popOf(m) != null ? popOf(m) + '%' : '', Quality: it.quality || '', Container: it.container || '',
+    IMDb: m.imdb ?? '', Popcornmeter: popOf(m) != null ? popOf(m) + '%' : '', NNES: (scoreOf(m) || {}).v ?? '', Quality: it.quality || '', Container: it.container || '',
     Audio: (it.audio || []).join(', '), Episodes: it.type === 'show' ? it.episodes : '', SizeGB: (it.size / 2 ** 30).toFixed(2),
     AudioLanguages: (it.alang || []).map(LANGS.name).join(', '), Subtitles: (it.subs || []).map(LANGS.name).join(', '), IMDbLink: m.imdbId ? 'https://www.imdb.com/title/' + m.imdbId + '/' : '' }; });
 }
@@ -424,7 +457,7 @@ function filtered() {
   });
   const n = x => x || 0;
   const cmp = { title: (x, y) => x.title.localeCompare(y.title), imdb: (x, y) => n(y.meta && y.meta.imdb) - n(x.meta && x.meta.imdb),
-    rt: (x, y) => n(popOf(y.meta)) - n(popOf(x.meta)), size: (x, y) => y.size - x.size, year: (x, y) => n(y.year) - n(x.year) }[f.sort];
+    rt: (x, y) => n(popOf(y.meta)) - n(popOf(x.meta)), nnes: (x, y) => n((scoreOf(y.meta) || {}).v) - n((scoreOf(x.meta) || {}).v), size: (x, y) => y.size - x.size, year: (x, y) => n(y.year) - n(x.year) }[f.sort];
   return a.sort(cmp);
 }
 function libraryView() {
@@ -436,8 +469,8 @@ function libraryView() {
     ${sel('fg', 'Genre', [['all', 'All genres'], ...genres.map(g => [g, g])], f.genre)}
     ${sel('fqq', 'Quality', [['all', 'Any'], ['4K', '4K'], ['1080p', '1080p'], ['720p', '720p'], ['SD', 'SD']], f.quality)}
     ${sel('fs', 'Subtitles', [['all', 'Any'], ...mySubs().map(k => [k, LANGS.name(k)]), ['none', 'None']], f.sub)}
-    ${sel('fo', 'Sort by', [['title', 'Title'], ['imdb', 'IMDb score'], ['rt', 'Audience score'], ['size', 'Size'], ['year', 'Year']], f.sort)}
-    <span class="count" id="cnt"></span><span class="xport"><button class="btn sm" data-export="csv" title="Save the titles shown here as a spreadsheet file">Export CSV</button><button class="btn sm" data-export="html" title="Save the titles shown here as a web page you can share">Export HTML</button></span></div><div id="qb">${quotaBanner()}</div><div class="grid" id="grid"></div>`;
+    ${sel('fo', 'Sort by', [['title', 'Title'], ['nnes', 'NNES score'], ['imdb', 'IMDb score'], ['rt', 'Audience score'], ['size', 'Size'], ['year', 'Year']], f.sort)}
+    <button class="btn primary pickme" data-pickme title="A random title from what the filters show">Pick me something</button><span class="count" id="cnt"></span><span class="xport"><button class="btn sm" data-export="csv" title="Save the titles shown here as a spreadsheet file">Export CSV</button><button class="btn sm" data-export="html" title="Save the titles shown here as a web page you can share">Export HTML</button></span></div><div id="qb">${quotaBanner()}</div><div class="grid" id="grid"></div>`;
   const bind = (id, key) => $(id).oninput = e => { f[key] = e.target.value; drawGrid(); };
   $('#view').insertAdjacentHTML('beforeend', '<p class="note" id="popstate"></p><p class="note">Audience score: Rotten Tomatoes Popcornmeter. Data via <a href="#" data-mdblist>MDBList</a>. IMDb ratings via OMDb.</p>');
   bind('#fq', 'q'); bind('#ft', 'type'); bind('#fg', 'genre'); bind('#fqq', 'quality'); bind('#fs', 'sub'); bind('#fo', 'sort');
@@ -723,7 +756,7 @@ function itemMenu(id) {
       ${m.found && !m.full ? `<dt>Cast</dt><dd class="mut" id="morest">${more.state === 'error' ? esc(more.msg) : 'Loading cast and director...'}</dd>` : ''}
       <dt>Size</dt><dd>${fmtSize(it.size)}</dd><dt>Video</dt><dd>${esc(it.quality || 'unknown')} ${esc(it.container)}</dd><dt>Audio</dt><dd>${it.audio.length ? esc(it.audio.join(', ')) : 'unknown'}</dd><dt>Audio language</dt><dd>${(it.alang || []).length ? it.alang.map(LANGS.name).join(', ') + (it.alangOv ? ' <small class="keep">(set by hand)</small>' : '') : 'not tagged in the file'}${admin ? ` <select class="mini" data-alangsel title="Only needed when the file's audio track has no language tag"><option value="">change...</option>${LANGS.list.map(l => `<option value="${l.key}"${it.alangOv === l.key ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select>` : ''}</dd>
       ${admin ? `<dt>${loc.kind === 'folder' ? 'Folder' : 'File'}</dt><dd>${esc(loc.path)}${loc.kind === 'folder' ? '' : loc.n > 1 ? ' (+' + (loc.n - 1) + ' more)' : ''}</dd>` : ''}</dl>
-    <div class="acts"><button class="btn primary" data-do="play">&#9654; Play</button>${m.imdbId ? `<button class="btn" data-do="imdb">Open on IMDb</button>` : ''}</div>
+    <div class="acts"><button class="btn primary" data-do="play">&#9654; Play</button><button class="btn" data-do="trailer">Play trailer</button>${m.imdbId ? `<button class="btn" data-do="imdb">Open on IMDb</button>` : ''}</div>
     ${admin ? `<div class="acts tools"><button class="btn" data-do="subs" ${w ? '' : 'disabled'}>Find subtitles</button><button class="btn" data-do="assist">Assist</button>
       <button class="btn" data-do="files">Show in Files</button></div>
       <p class="tip">To rename, move, copy or delete, use the Files tab.</p>` : ''}
@@ -810,7 +843,7 @@ function itemMenu(id) {
     const sd = e.target.closest('[data-subdl],[data-subretry]'); if (sd) return subsDownload(sd.dataset.subdl || sd.dataset.subretry);
     const sa = e.target.closest('[data-subas]'); if (sa) { const k = sa.dataset.subas, cut = k.indexOf('|'); return api.subs.saveAs(k.slice(0, cut), k.slice(cut + 1)).then(p => p && toast('Saved to ' + p), err => toast(err.message, true)); }
     if (!d) return;
-    ({ play: playView, subs: subsView, getvlc: () => api.play.getVlc().catch(err => toast(err.message, true)),
+    ({ play: playView, trailer: () => playTrailer(it), subs: subsView, getvlc: () => api.play.getVlc().catch(err => toast(err.message, true)),
       choose: async () => { try { const p = await api.play.choose(); if (p) { toast('Player set: ' + p.name); startPlay(noPlayer.cur.rel); } } catch (err) { toast(err.message, true); } },
       deflt: () => api.play.def(S.sid, id, noPlayer.cur.rel).catch(err => toast(err.message, true)),
       copy: () => api.play.copy(noPlayer.cur.r.link).then(() => toast('Link copied'), err => toast(err.message, true)),

@@ -2,6 +2,11 @@
 
 Windows desktop explorer for an NFS media library. Nether-themed, with login, roles (admin / user), multiple servers, filters, posters, IMDb scores and the Rotten Tomatoes audience score (Popcornmeter), real video/audio codecs, subtitle flags and genre colours.
 
+## NNES score, trailers and Pick me something
+- **NNES score** (0-100): 60% IMDb rating (times 10) + 40% Popcornmeter. If only one is known it is used alone and marked `*`. Netherite 85+, Diamond 75+, Gold 65+, Iron 50+, Stone below. It can be used for sorting and is included in exports.
+- **Play trailer** opens the trailer in your web browser: the one MDBList lists, otherwise a YouTube search. NNES plays nothing itself.
+- **Pick me something** chooses a random title from what the Library filters show. Higher scores come up more often, and nothing repeats until every title had its turn.
+
 ## Audience score (Popcornmeter)
 OMDb only carries the critics' Tomatometer, so the audience score comes from [MDBList](https://mdblist.com/). Get a free API key there (Preferences, API) and enter it under Settings, Online services. NNES looks titles up by their IMDb id, keeps each score for 7 days and uses your own key only (free: 1000 lookups a day). Without a key, titles show "Audience –". Data via MDBList.
 
