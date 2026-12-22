@@ -297,7 +297,7 @@ async function fmNeed(M, key, label, size, then) {
 }
 function fmConvert() {
   const M = openModal(), paths = [...FM.sel].filter(fmIsVideo).map(fmPath);
-  fmNeed(M, 'ffmpeg', 'FFmpeg', '150 MB', () => {
+  fmNeed(M, 'ffmpeg', 'FFmpeg', '180 MB', () => {
     M.set(`${head('Convert audio to EAC3', false)}<p class="note">${paths.length} video(s). DTS, TrueHD, FLAC and PCM tracks become EAC3; picture, subtitles and other tracks are copied unchanged.</p>
       <p class="note">This loses quality: Dolby Atmos and DTS:X effects are dropped, and 7.1 becomes 5.1. Each file is downloaded, converted on this PC and uploaded again.</p>
       <div><label class="inl"><input type="radio" name="keep" value="keep" checked> Keep the original and add "[EAC3].mkv" next to it</label></div>
