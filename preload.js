@@ -51,7 +51,8 @@ contextBridge.exposeInMainWorld('api', {
     list: (sid, dir) => call('fm:list', sid, dir), inspect: (sid, paths, withSubs) => call('fm:inspect', sid, paths, withSubs),
     mkdir: (sid, dir, name) => call('fm:mkdir', sid, dir, name), rename: (sid, p, name, withSubs) => call('fm:rename', sid, p, name, withSubs),
     transfer: (sid, op, paths, dest, withSubs) => call('fm:transfer', sid, op, paths, dest, withSubs),
-    remove: (sid, ticket) => call('fm:delete', sid, ticket), cancel: () => call('fm:cancel'), busy: () => call('fm:busy')
+    remove: (sid, ticket, permanent) => call('fm:delete', sid, ticket, permanent),
+    bin: sid => call('fm:bin', sid), restore: (sid, id, n) => call('fm:restore', sid, id, n), purge: (sid, id, n) => call('fm:purge', sid, id, n), cancel: () => call('fm:cancel'), busy: () => call('fm:busy')
   },
   onFiles: on('fm-progress'),
   lib: { scan: (id, force) => call('lib:scan', id, !!force), cancel: id => call('lib:cancel', id) },

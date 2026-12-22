@@ -487,6 +487,7 @@ async function withFs(s, fn) {
       const modeOf = async (rel, dflt) => { const at = rel ? await stat(rel) : null; return at ? at.mode & 0o777 : dflt; };
       return await fn({
         rename: async (from, to) => { const [fd, fn_] = parentOf(from), [td, tn] = parentOf(to); await c.rename(await dirFh(fd), fn_, await dirFh(td), tn); },
+        readFile: async rel => { const [d, n] = parentOf(rel); const r = await c.lookup(await dirFh(d), n); return c.readRange(r.fh, 0, Math.min(r.attrs.size, 1 << 22)); },
         removeFile: async rel => { const [d, n] = parentOf(rel); await c.remove(await dirFh(d), n); },
         removeTree: async rel => { const [d, n] = parentOf(rel); await c.rmTree(await dirFh(d), n); },
         writeFile: async (rel, buf) => { const [d, n] = parentOf(rel); await c.createFile(await dirFh(d), n, buf); },
@@ -505,6 +506,7 @@ async function withFs(s, fn) {
   return fn({
     caseInsensitive: process.platform === 'win32',
     rename: (from, to) => fs.promises.rename(at(from), at(to)),
+    readFile: rel => fs.promises.readFile(at(rel)),
     removeFile: rel => fs.promises.unlink(at(rel)),
     removeTree: rel => fs.promises.rm(at(rel), { recursive: true }),
     writeFile: (rel, buf) => fs.promises.writeFile(at(rel), buf, { flag: 'wx' }),
@@ -589,12 +591,15 @@ H('fm:transfer', 'admin', (sid, op, paths, dest, withSubs) => {
   });
 });
 // deleting needs the ticket of the list the person was just shown
-H('fm:delete', 'admin', (sid, ticket) => {
+H('fm:delete', 'admin', (sid, ticket, permanent) => {
   const t = deleteTickets.get(ticket);
   if (!t || t.sid !== sid) throw new Error('Select the items and press Delete again');
   deleteTickets.delete(ticket);
-  return change(sid, 'Deleting', async f => (await fsops.remove(f, t.paths)).length);
+  return change(sid, 'Deleting', async f => (permanent ? await fsops.remove(f, t.paths) : await fsops.trash(f, t.paths, session.name)).length);
 });
+H('fm:bin', 'admin', sid => withFs(getServer(sid), f => fsops.binList(f)));
+H('fm:restore', 'admin', (sid, id, n) => change(sid, 'Restoring', f => fsops.restore(f, id, n)));
+H('fm:purge', 'admin', (sid, id, n) => change(sid, 'Deleting', f => fsops.purge(f, id, n)));
 H('fm:cancel', 'admin', () => { if (fmJob) fmJob.stop = true; return true; });
 H('fm:busy', 'admin', () => (fmJob ? fmJob.progress || { label: fmJob.label } : null));
 

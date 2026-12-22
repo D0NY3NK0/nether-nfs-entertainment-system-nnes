@@ -23,7 +23,7 @@ const okName = n => {
 async function list(f, dir) {
   const all = await f.list(dir), shown = all.filter(visible);
   shown.sort((a, b) => (a.type === 'dir' ? 0 : 1) - (b.type === 'dir' ? 0 : 1) || a.name.localeCompare(b.name, undefined, { numeric: true }));
-  return { dir, entries: shown.map(e => ({ name: e.name, dir: e.type === 'dir', video: e.type === 'file' && VID.test(e.name), size: e.type === 'dir' ? null : e.size, mtime: e.mtime })), hidden: all.length - shown.length };
+  return { dir, entries: shown.map(e => ({ name: e.name, dir: e.type === 'dir', video: e.type === 'file' && VID.test(e.name), size: e.type === 'dir' ? null : e.size, mtime: e.mtime })), hidden: all.filter(e => e.name !== TRASH).length - shown.length };
 }
 // the entry behind a picked path: it must be something the File Manager shows
 async function picked(f, p) {
@@ -169,4 +169,69 @@ async function remove(f, paths) {
   for (const p of sel.map.keys()) { await remove1(f, p); done.push(p); }
   return done;
 }
-module.exports = { list, inspect, mkdir, rename, transfer, remove, companions, visible, okName, PART };
+/* ---- Recycle bin: a hidden folder at the library root, so it is shared by every PC that manages this server.
+   .nnes-trash/<id>/info.json says where things came from; each item sits in .nnes-trash/<id>/<n>/<name>. Moving there is a rename, so it is instant. */
+const TRASH = '.nnes-trash';
+const binPath = (id, n, name) => (n == null ? `${TRASH}/${id}` : `${TRASH}/${id}/${n}/${name}`);
+const binId = id => { if (!/^[a-z0-9]+-[a-f0-9]+$/.test(String(id))) throw new Error('Unknown Recycle bin entry'); return String(id); };
+async function trash(f, paths, by) {
+  const sel = await selection(f, paths, false), items = [];
+  for (const [p, e] of sel.map) {
+    const t = { videos: 0, subs: 0, folders: 0, hidden: 0, hiddenNames: [], links: 0, bytes: 0 };
+    await walk(f, p, e, t);
+    items.push({ from: p, name: baseOf(p), dir: e.type === 'dir', bytes: t.bytes, files: t.videos + t.subs + t.hidden });
+  }
+  const id = Date.now().toString(36) + '-' + require('crypto').randomBytes(4).toString('hex');
+  if (!(await f.exists(TRASH))) await f.mkdir(TRASH, '');
+  await f.mkdir(binPath(id), '');
+  await f.writeFile(`${binPath(id)}/info.json`, Buffer.from(JSON.stringify({ when: Date.now(), by: String(by || ''), items })));    // written first: nothing moves without a note of where it was
+  const done = [];
+  try {
+    for (const [n, x] of items.entries()) {
+      await f.mkdir(`${binPath(id)}/${n}`, '');
+      await f.rename(x.from, binPath(id, n, x.name));
+      done.push(x.from);
+    }
+  } catch (err) {
+    if (!done.length) await f.removeTree(binPath(id)).catch(() => {});
+    const why = err.nfs === 18 || err.code === 'EXDEV' ? 'it is on a different disk of the server than the Recycle bin. Use "Delete permanently" for it.' : err.message;
+    throw new Error(`${done.length ? done.length + ' item(s) were moved to the Recycle bin, then one failed: ' : 'Could not move to the Recycle bin: '}${why}`);
+  }
+  return done;
+}
+// entries, newest first, with only the items still in the bin
+async function binList(f) {
+  if (!(await f.exists(TRASH))) return [];
+  const out = [];
+  for (const e of await f.list(TRASH)) {
+    if (e.type !== 'dir' || !/^[a-z0-9]+-[a-f0-9]+$/.test(e.name)) continue;
+    let info; try { info = JSON.parse((await f.readFile(`${binPath(e.name)}/info.json`)).toString('utf8')); } catch { continue; }
+    for (const [n, x] of (info.items || []).entries()) if (await f.exists(binPath(e.name, n, x.name))) out.push({ id: e.name, n, when: info.when, by: info.by, from: x.from, name: x.name, dir: x.dir, bytes: x.bytes, files: x.files });
+  }
+  return out.sort((a, b) => b.when - a.when);
+}
+async function binItem(f, id, n) {
+  const x = (await binList(f)).find(i => i.id === binId(id) && i.n === n);
+  if (!x) throw new Error('That item is no longer in the Recycle bin');
+  if (x.from.split('/').some(s => s === '..' || s === '.' || !s || /[\\\0]/.test(s) || hiddenName(s)) || x.name !== baseOf(x.from)) throw new Error('The note about this item is damaged');
+  return x;
+}
+const tidy = async (f, id) => { if (!(await binList(f)).some(i => i.id === id)) await f.removeTree(binPath(id)); };
+async function restore(f, id, n) {
+  const x = await binItem(f, id, n);
+  if (await f.exists(x.from)) throw new Error('"' + x.from + '" already exists, so nothing was restored. Rename or move that one first.');
+  let at = '';
+  for (const part of dirOf(x.from).split('/').filter(Boolean)) { at = join(at, part); if (!(await f.exists(at))) await f.mkdir(at, dirOf(at)); }
+  await f.rename(binPath(x.id, x.n, x.name), x.from);
+  await tidy(f, x.id);
+  return x.from;
+}
+// forever: one item, or everything when id is empty
+async function purge(f, id, n) {
+  if (!id) { if (await f.exists(TRASH)) await f.removeTree(TRASH); return; }
+  const x = await binItem(f, id, n);
+  await f.removeTree(`${binPath(x.id)}/${x.n}`);
+  await tidy(f, x.id);
+}
+
+module.exports = { trash, binList, restore, purge, TRASH, list, inspect, mkdir, rename, transfer, remove, companions, visible, okName, PART };

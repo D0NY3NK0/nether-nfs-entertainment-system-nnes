@@ -38,7 +38,9 @@ Details, Play, and for admins: Find subtitles, Assist and Show in Files. File ch
 The **Files** tab shows folders, videos and subtitles of the library root: New folder, Rename, Copy, Move, Delete.
 - Other files (.nfo, posters, ...) are never listed or picked on their own. They travel with their folder, and Delete names them before you confirm.
 - Nothing is overwritten. The extension of a file cannot be changed. Subtitles named like a video can follow it (ticked by default).
-- Delete asks twice. NFS has no recycle bin.
+- **Recycle bin (v1.15):** Delete moves items to a hidden `.nnes-trash` folder at the library root, with where they came from and who removed them.
+  Restore, delete forever or empty it from the Files tab. Nothing is emptied automatically, so it uses space until you do. "Delete permanently"
+  skips the bin and asks twice.
 - Copying over NFS streams the data through your PC (NFSv3 cannot copy inside the server), so large files take a while. Progress is shown and the copy
   can be stopped. It is written to a hidden `.nnespart` name and renamed only when complete.
 

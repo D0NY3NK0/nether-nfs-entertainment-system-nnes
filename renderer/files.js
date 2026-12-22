@@ -38,7 +38,7 @@ function fmDraw() {
       <td class="sz">${e.dir ? '' : e.size < 2 ** 20 ? Math.ceil(e.size / 1024) + ' KB' : fmtSize(e.size)}</td>
       <td class="dt">${e.mtime ? new Date(e.mtime * 1000).toLocaleDateString() : ''}</td></tr>`).join('') : '';
   const j = FM.job, pct = j && j.total ? Math.min(100, Math.floor(j.done * 100 / j.total)) : null;
-  el.innerHTML = `<div class="fmbar">${b('up', 'Up', !!FM.dir && !FM.loading)}${b('refresh', 'Refresh', !FM.loading)}<span class="gap"></span>
+  el.innerHTML = `<div class="fmbar">${b('up', 'Up', !!FM.dir && !FM.loading)}${b('refresh', 'Refresh', !FM.loading)}${b('bin', 'Recycle bin', idle)}<span class="gap"></span>
       ${b('mkdir', 'New folder', idle && !!d)}${b('rename', 'Rename', idle && n === 1)}${b('copy', 'Copy to...', idle && n > 0)}${b('move', 'Move to...', idle && n > 0)}${b('delete', 'Delete', idle && n > 0, 'danger')}</div>
     <div class="crumbs">${crumbs}</div>
     ${ro ? '<p class="warn">This server is read-only for this PC, so files cannot be changed.</p>' : ''}
@@ -51,7 +51,7 @@ function fmDraw() {
 function fmClick(e) {
   const cd = e.target.closest('[data-cd]'); if (cd) return fmLoad(cd.dataset.cd);
   const act = e.target.closest('[data-fm]');
-  if (act) return ({ up: () => fmLoad(FM.dir.includes('/') ? FM.dir.slice(0, FM.dir.lastIndexOf('/')) : ''), refresh: () => fmLoad(FM.dir), mkdir: fmMkdir, rename: fmRename, copy: () => fmPick('copy'), move: () => fmPick('move'), delete: fmDelete, cancel: () => api.files.cancel() })[act.dataset.fm]();
+  if (act) return ({ up: () => fmLoad(FM.dir.includes('/') ? FM.dir.slice(0, FM.dir.lastIndexOf('/')) : ''), refresh: () => fmLoad(FM.dir), mkdir: fmMkdir, rename: fmRename, copy: () => fmPick('copy'), move: () => fmPick('move'), delete: fmDelete, bin: fmBin, cancel: () => api.files.cancel() })[act.dataset.fm]();
   if (e.target.closest('[data-all]')) { FM.sel = new Set(e.target.checked ? FM.data.entries.map(x => x.name) : []); return fmDraw(); }
   const tr = e.target.closest('tr[data-n]'); if (!tr) return;
   const names = FM.data.entries.map(x => x.name), name = tr.dataset.n;
@@ -120,26 +120,62 @@ function fmPick(op) {
 }
 function fmDelete() {
   const paths = fmPicked(), names = [...FM.sel], M = openModal(), hasVideo = names.some(fmIsVideo);
-  let withSubs = true, info = null;
+  let withSubs = true, forever = false, info = null;
   const count = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   const first = async () => {
     M.set(`${head('Delete', false)}<p class="note">Counting what would be deleted...</p>`);
     try { info = await api.files.inspect(S.sid, paths, withSubs && hasVideo); } catch (err) { toast(err.message, true); return M.close(); }
-    const what = [count(info.videos, 'video'), count(info.subs, 'subtitle'), info.folders ? count(info.folders, 'folder') : ''].filter(Boolean).join(', ');
-    M.set(`${head('Delete from the server?', false)}<div class="warn"><b>Warning.</b> ${names.length === 1 ? `<b>${esc(names[0])}</b>` : `<b>${names.length} selected items</b>`}: ${what}, ${fmtSize(info.bytes)}.
-      ${info.hidden ? `<br><b>${count(info.hidden, 'other file')}</b> not shown in the list will be deleted too: ${esc(info.hiddenNames.join(', '))}${info.hidden > info.hiddenNames.length ? ' ...' : ''}` : ''}
-      <br>NFS has no recycle bin. Deleted files cannot be restored.</div>
-      ${hasVideo ? fmSubsBox('Also delete their subtitles') : ''}
-      <div class="acts"><button class="btn" data-do="close">Cancel</button><button class="btn danger" data-do="next">Continue</button></div>`);
-    const box = M.dlg.querySelector('[name=subs]'); if (box) { box.checked = withSubs; box.onchange = () => { withSubs = box.checked; first(); }; }
+    draw();
   };
+  const draw = () => {
+    const what = [count(info.videos, 'video'), count(info.subs, 'subtitle'), info.folders ? count(info.folders, 'folder') : ''].filter(Boolean).join(', ');
+    M.set(`${head(forever ? 'Delete permanently?' : 'Move to Recycle bin?', false)}<div class="${forever ? 'warn' : 'note'}">${names.length === 1 ? `<b>${esc(names[0])}</b>` : `<b>${names.length} selected items</b>`}: ${what}, ${fmtSize(info.bytes)}.
+      ${info.hidden ? `<br><b>${count(info.hidden, 'other file')}</b> not shown in the list ${forever ? 'will be deleted' : 'go'} too: ${esc(info.hiddenNames.join(', '))}${info.hidden > info.hiddenNames.length ? ' ...' : ''}` : ''}
+      <br>${forever ? 'Deleted files cannot be restored.' : 'You can restore them later. They keep using space until the Recycle bin is emptied.'}</div>
+      ${hasVideo ? fmSubsBox('Include their subtitles') : ''}
+      <label class="inl"><input type="checkbox" name="forever" ${forever ? 'checked' : ''}> Delete permanently, without the Recycle bin</label>
+      <div class="acts"><button class="btn" data-do="close">Cancel</button><button class="btn danger" data-do="next">${forever ? 'Continue' : 'Move to Recycle bin'}</button></div>`);
+    const box = M.dlg.querySelector('[name=subs]'); if (box) { box.checked = withSubs; box.onchange = () => { withSubs = box.checked; first(); }; }
+    const f = M.dlg.querySelector('[name=forever]'); f.onchange = () => { forever = f.checked; draw(); };
+  };
+  const go_ = () => { M.close(); fmRun(() => api.files.remove(S.sid, info.ticket, forever), c => (forever ? `Deleted ${c} item(s)` : `${c} item(s) moved to the Recycle bin`)); };
   M.dlg.addEventListener('click', e => {
     const d = e.target.closest('[data-do]'); if (!d) return;
     if (d.dataset.do === 'close') return M.close();
-    if (d.dataset.do === 'next') return M.set(`${head('Last chance', false)}<div class="warn"><b>This cannot be undone.</b> ${fmtSize(info.bytes)} in ${count(info.videos + info.subs + info.hidden, 'file')} will be gone for good.</div>
+    if (d.dataset.do === 'next' && forever) return M.set(`${head('Last chance', false)}<div class="warn"><b>This cannot be undone.</b> ${fmtSize(info.bytes)} in ${count(info.videos + info.subs + info.hidden, 'file')} will be gone for good.</div>
       <div class="acts"><button class="btn" data-do="close">Cancel</button><button class="btn danger" data-do="go">Delete forever</button></div>`);
-    M.close(); fmRun(() => api.files.remove(S.sid, info.ticket), c => `Deleted ${c} item(s)`);
+    go_();
   });
   first();
+}
+function fmBin() {
+  const M = openModal();
+  const show = async () => {
+    M.set(`${head('Recycle bin', false)}<p class="note">Reading...</p>`);
+    let list; try { list = await api.files.bin(S.sid); } catch (err) { toast(err.message, true); return M.close(); }
+    const total = list.reduce((a, x) => a + (x.bytes || 0), 0);
+    M.set(`${head('Recycle bin', false)}<p class="note">${list.length ? `${list.length} item(s), ${fmtSize(total)} still in use on the server.` : 'The Recycle bin is empty.'}</p>
+      <div class="bin">${list.map(x => `<div class="cand"><div class="grow"><b>${x.dir ? '<span class="fi d">DIR</span>' : ''}${esc(x.name)}</b><small>${esc(x.from)} &middot; ${fmtSize(x.bytes)} &middot; ${new Date(x.when).toLocaleString()}${x.by ? ' by ' + esc(x.by) : ''}</small></div>
+        <button class="btn sm" data-restore="${esc(x.id)}" data-n="${x.n}">Restore</button><button class="btn sm danger" data-purge="${esc(x.id)}" data-n="${x.n}">Delete forever</button></div>`).join('')}</div>
+      <div class="acts">${list.length ? '<button class="btn danger" data-do="empty">Empty Recycle bin</button>' : ''}<button class="btn" data-do="close">Close</button></div>`);
+  };
+  const run = async (fn, msg) => {
+    M.set(`${head('Recycle bin', false)}<p class="note">Working...</p>`);
+    try { await fn(); toast(msg); S.stale = true; } catch (err) { toast(err.message, true); }
+    await show(); fmLoad(FM.dir);
+  };
+  // the second click on the same button confirms
+  let armed = null;
+  M.dlg.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.do === 'close') return M.close();
+    if (b.dataset.restore) return run(() => api.files.restore(S.sid, b.dataset.restore, +b.dataset.n), 'Restored');
+    if (!b.dataset.purge && b.dataset.do !== 'empty') return;
+    if (armed !== b) { if (armed && armed.isConnected) armed.textContent = armed.dataset.label; armed = b; b.dataset.label = b.textContent; b.textContent = 'Click again to confirm'; return; }
+    armed = null;
+    if (b.dataset.purge) return run(() => api.files.purge(S.sid, b.dataset.purge, +b.dataset.n), 'Deleted forever');
+    run(() => api.files.purge(S.sid, null), 'Recycle bin emptied');
+  });
+  show();
 }
 function fmProgress(j) { FM.job = j; if (S.view === 'files') fmDraw(); }
