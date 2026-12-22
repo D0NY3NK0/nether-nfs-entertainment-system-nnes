@@ -822,4 +822,5 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => app.quit());
 
 /* ---------- updates (GitHub Releases) ---------- */
-const updates = require('./updater.js').setup({ app, shell, H, send, rd, wr, version: require('./package.json').version, repo: require('./package.json').build.publish.owner + '/' + require('./package.json').build.publish.repo, apiBase: process.env.NNES_UPDATE_API || undefined });
+// the packaged app's package.json has no "build" section (electron-builder removes it), so the repository is spelled out here
+const updates = require('./updater.js').setup({ app, shell, H, send, rd, wr, version: require('./package.json').version, repo: 'D0NY3NK0/nether-nfs-entertainment-system-nnes', apiBase: process.env.NNES_UPDATE_API || undefined });
