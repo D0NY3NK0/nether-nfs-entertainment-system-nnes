@@ -24,6 +24,18 @@ html[data-theme=overworld]{
   --field:#fffdf6; --field-lo:#cdbf9f; --field-hi:#ffffff; --chip:#2b2118; --np-a:#e3dcc6; --np-b:#d8d0b6; --scroll:#e6dcc3;
   --fx:rgba(70,140,255,.30); --hot:rgba(63,143,34,.35); --veil:rgba(30,40,60,.55); --title-sh:#b9d9a2;
 }
+html[data-theme=overworld-night]{
+  --solid:#131b2a; --movie:#2f6fb0; --series:#8a4a1c;
+  --scheme:dark; --bg:#070b16; --tex-a:rgba(6,10,22,.78); --tex-b:rgba(6,10,22,.92);
+  --panel:rgba(18,27,44,.94); --brick:#141c2c; --edge:#2f4a3a; --line:#000;
+  --text:#e3ebf7; --mut:#8fa0bd; --glow:#ffd27a; --lava:#e8992e; --portal:#8fb4ff; --ok:#7ee8a0; --bad:#ff7a6b; --tsh:#000;
+  --head:rgba(12,18,30,.97); --headtext:#ffd27a; --headmut:#8fa0bd;
+  --btn:#4a5262; --btn-hi:#737d92; --btn-lo:#262b36; --btn-hov:#566285; --btn-hov-hi:#8a97c0; --btn-hov-lo:#2b3249;
+  --prim:#3c7a2a; --prim-hi:#70b355; --prim-lo:#1c3d12; --prim-hov:#4b9234;
+  --dang:#7a2720; --dang-hi:#bd574b; --dang-lo:#3d100c;
+  --field:#0c1220; --field-lo:#04070f; --field-hi:#2b3a58; --chip:#0c1220; --np-a:#172238; --np-b:#121b2e; --scroll:#0c1220;
+  --fx:rgba(143,180,255,.28); --hot:rgba(232,153,46,.32); --veil:rgba(2,4,10,.80); --title-sh:#6a4200;
+}
 html[data-theme=end]{
   --solid:#181028; --movie:#6d28d9; --series:#be185d;
   --scheme:dark; --bg:#0a0713; --tex-a:rgba(8,5,16,.78); --tex-b:rgba(8,5,16,.92);
@@ -81,14 +93,13 @@ label{display:flex;flex-direction:column;gap:4px;color:var(--mut);font-size:12px
 .sub{color:var(--mut);margin:6px 0 0}
 
 /* shell */
-.top{display:flex;align-items:center;gap:22px;padding:10px 20px;background:var(--head);color:var(--headtext);border-bottom:4px solid var(--line);box-shadow:0 4px 0 var(--edge);position:sticky;top:0;z-index:5}
+.top{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto;grid-template-areas:"brand nav status srv acct";align-items:center;gap:10px 18px;padding:10px 20px;background:var(--head);color:var(--headtext);border-bottom:4px solid var(--line);box-shadow:0 4px 0 var(--edge);position:sticky;top:0;z-index:5}
 .brand{display:flex;align-items:center;gap:12px}
 .brand svg{filter:drop-shadow(0 0 6px var(--portal))}
 .brand b{font-size:22px;letter-spacing:3px;color:var(--headtext);text-shadow:2px 2px 0 #000}
 .brand small{display:block;font-size:10px;color:var(--headmut)}
 .top nav{display:flex;gap:6px}
 .top nav .btn.on{background:var(--prim);box-shadow:inset 2px 2px 0 var(--prim-hi),inset -2px -2px 0 var(--prim-lo)}
-.right{margin-left:auto;display:flex;align-items:center;gap:10px}
 .who{color:var(--headtext)}.who em{color:var(--headmut);font-style:normal;margin-left:4px}
 main{padding:22px 24px 40px;max-width:1700px;margin:0 auto}
 .panel{background:var(--panel);border:3px solid var(--line);box-shadow:inset 0 0 0 3px var(--edge);padding:18px 20px;margin-bottom:20px}
@@ -293,3 +304,13 @@ main{padding-top:0}.bar{margin-top:0}
 .form .wide.toolbox{padding:8px 10px;background:var(--field);border:2px solid var(--line)}
 .panel .lp details{margin:0}
 .grp{grid-column:1/-1;font-size:19px;color:var(--glow);text-shadow:2px 2px var(--tsh);margin:18px 0 0;padding-bottom:6px;border-bottom:3px solid var(--edge)}.grp:first-child{margin-top:0}
+
+.top .brand{grid-area:brand}.top nav{grid-area:nav}.status{grid-area:status;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px;min-width:0}
+.srvbox{grid-area:srv;display:flex;align-items:center;gap:10px;justify-self:end}.srvbox select{max-width:220px}
+.acct{grid-area:acct;display:flex;align-items:center;gap:10px;justify-self:end;white-space:nowrap}
+.top .btn,.brand b,.brand small{white-space:nowrap}
+/* below a very wide screen there is no room for one row: menu and account on top, status and server below */
+@media (max-width:2199px){.top{grid-template-columns:auto auto minmax(0,1fr) auto;grid-template-areas:"brand nav . acct" "status status status srv"}.status{justify-content:flex-start;min-height:34px}}
+/* snapped to half a screen */
+@media (max-width:860px){.top{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"brand acct" "nav nav" "status srv";padding:8px 12px}.top nav{flex-wrap:wrap}.status{min-width:0}}
+@media (max-width:1100px){.status{gap:8px}.status .btn.upd{padding:4px 10px;font-size:12px}.top nav .btn{padding:6px 10px}}

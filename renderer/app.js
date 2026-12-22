@@ -17,7 +17,8 @@ const gcol = g => GENRE[g] || '#9ca3af';
 /* ---------- themes ---------- */
 const THEMES = {
   nether:    { name: 'Nether',    note: 'Dark red brick and lava glow', sw: ['#2e1218', '#561f29', '#ff7a1a', '#ffd45e'], tex: ['#3d0f12', '#4a1214', '#571618', '#3a0d10', '#661c1a', '#2f0a0d', '#7a2a1c', '#4a1214'] },
-  overworld: { name: 'Overworld', note: 'Light: grass, dirt and oak',   sw: ['#f6f1e2', '#8a6a3c', '#4f9d2f', '#bfe2ff'], tex: ['#5d9b3a', '#6aae45', '#4f8a30', '#7a5a34', '#8b6a3f', '#7d7d7d', '#6b6b6b', '#5d9b3a'] },
+  overworld: { name: 'Overworld Day', note: 'Light: grass, dirt and oak',   sw: ['#f6f1e2', '#8a6a3c', '#4f9d2f', '#bfe2ff'], tex: ['#5d9b3a', '#6aae45', '#4f8a30', '#7a5a34', '#8b6a3f', '#7d7d7d', '#6b6b6b', '#5d9b3a'] },
+  'overworld-night': { name: 'Overworld Night', note: 'Dark: moonlit grass and torches', sw: ['#141c2c', '#2f4a3a', '#e8992e', '#cfe0ff'], tex: ['#1d3320', '#223b24', '#17291a', '#2b2117', '#342819', '#262b33', '#1e222a', '#1d3320'] },
   end:       { name: 'End',       note: 'Dark: obsidian and purple',    sw: ['#1c1334', '#4a3180', '#c24bff', '#e6e29a'], tex: ['#120b20', '#1a1030', '#0e0818', '#241540', '#2d1b4e', '#0b0614', '#3b3558', '#1a1030'] },
   warden:    { name: 'Warden',    note: 'Dark: sculk and teal glow',    sw: ['#0a2227', '#12545c', '#19b8b0', '#3de6e0'], tex: ['#041216', '#06181d', '#082026', '#0a2a31', '#071a1e', '#0e3a42', '#0a2227', '#06181d'] }
 };
@@ -158,8 +159,9 @@ function shell() {
   $('#root').innerHTML = `<header class="top">
     <div class="brand">${logo(4)}<div><b>NNES</b><small>Nether NFS Entertainment System</small></div></div>
     <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="cleanup">Cleanup</button><button class="btn" data-v="settings">Settings</button></nav>
-    <div class="right"><div class="act" id="act" hidden>${logo(2, true)}<span id="actt"></span><button class="btn sm" id="stop" title="Stop reading and loading">Stop</button></div><button class="btn upd" id="upd" hidden></button><span id="quota"></span><span id="disk"></span><span id="perm"></span><select id="srv" aria-label="Server"></select><button class="btn" id="rescan">Rescan</button>
-    <span class="who">${esc(S.me.name)}<em>${esc(S.me.role)}</em></span><button class="btn" id="out">Log out</button></div></header><main id="view"></main>`;
+    <div class="status"><div class="act" id="act" hidden>${logo(2, true)}<span id="actt"></span><button class="btn sm" id="stop" title="Stop reading and loading">Stop</button></div><button class="btn upd" id="upd" hidden></button><span id="quota"></span><span id="disk"></span><span id="perm"></span></div>
+    <div class="srvbox"><select id="srv" aria-label="Server"></select><button class="btn" id="rescan">Rescan</button></div>
+    <span class="acct"><span class="who">${esc(S.me.name)}<em>${esc(S.me.role)}</em></span><button class="btn" id="out">Log out</button></span></header><main id="view"></main>`;
   document.querySelectorAll('nav [data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
   $('#srv').onchange = e => { S.sid = e.target.value; localStorage.setItem('sid', S.sid); loadLib(false); };
   $('#rescan').onclick = () => S.sid && loadLib(true);
@@ -169,6 +171,7 @@ function shell() {
   fillServerSelect();
   const hh = () => { const h = $('.top'); if (h) document.documentElement.style.setProperty('--hh', h.offsetHeight + 'px'); };
   hh(); window.addEventListener('resize', hh);
+  if (window.ResizeObserver) new ResizeObserver(hh).observe($('.top'));          // the header can grow to two rows
 }
 function fillServerSelect() {
   const el = $('#srv'); if (!el) return;
@@ -639,7 +642,7 @@ function itemMenu(id) {
     M.set(`${head(it.title + (it.year ? ' (' + it.year + ')' : ''))}
     <div class="menu"><div class="poster">${m.poster ? `<img referrerpolicy="no-referrer" src="${esc(m.poster)}" alt="">` : `<div class="noposter">${esc(it.title)}</div>`}</div>
     <div>${m.plot ? `<p class="plot">${esc(m.plot)}</p>` : ''}<dl><dt>Type</dt><dd>${it.type === 'show' ? 'Series, ' + it.episodes + ' episodes' : 'Movie'}</dd>
-      <dt>Matched to</dt><dd>${m.found ? esc(m.title) + (m.year ? ' (' + m.year + ')' : '') + (m.imdbId ? ' &middot; ' + esc(m.imdbId) : '') + (m.manual ? ' &middot; chosen by hand' : m.fuzzy ? ' &middot; loose match' : '') : 'not matched'}</dd>
+      <dt>Matched to</dt><dd>${m.found ? [m.title ? esc(m.title) + (m.year ? ' (' + m.year + ')' : '') : '', m.imdbId ? esc(m.imdbId) : ''].filter(Boolean).join(' &middot; ') + (m.manual ? ' &middot; chosen by hand' : m.fuzzy ? ' &middot; loose match' : '') : 'not matched'}</dd>
       ${m.directors && m.directors.length ? `<dt>${it.type === 'show' ? 'Creator / director' : 'Director'}</dt><dd>${esc(m.directors.join(', '))}</dd>` : ''}
       ${m.cast && m.cast.length ? `<dt>Cast</dt><dd>${esc(m.cast.join(', '))}</dd>` : ''}
       ${m.writers && m.writers.length ? `<dt>Writer</dt><dd>${esc(m.writers.slice(0, 4).join(', '))}</dd>` : ''}
@@ -774,7 +777,7 @@ function itemMenu(id) {
       close: M.close, back: main, imdb: () => api.meta.imdb(m.imdbId).catch(err => toast(err.message, true)), assist: () => { M.close(); assistOpen(id); }, rename: renameView, move: () => moveView(''), delete: delStep1, del2: delStep2 })[d.dataset.do]();
   });
   main();
-  if (m.found && !m.full && m.imdbId) {    // cast, director and plot: one OMDb request the first time, cached after that
+  if (m.found && (!m.full || (!m.title && !m.titleTried)) && m.imdbId) {    // cast, director and plot: one OMDb request the first time, cached after that
     api.meta.more(S.sid, id).then(r => { if (r) it.meta = r; }, err => { more.state = 'error'; more.msg = 'Cast not loaded: ' + err.message; })
       .then(() => { if (M.dlg.querySelector('#morest')) main(); });
   }

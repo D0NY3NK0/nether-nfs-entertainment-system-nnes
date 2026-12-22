@@ -402,12 +402,13 @@ H('meta:more', 'user', async (sid, itemId) => {
   if (!it) throw new Error('Title not found. Rescan and try again.');
   const meta = metaOf(sid, it);
   if (!meta || !meta.imdbId) return meta;
-  if (meta.full) return meta;
+  if (meta.full && (meta.title || meta.titleTried)) return meta;      // some older saved matches lack the title and year: fetch those once
   const k = sid + '|' + itemId;
   if (!moreBusy.has(k)) moreBusy.set(k, (async () => {
     needQuota();
     const d = await omdbm.details(omdbKey(), meta.imdbId);
     const extra = Object.fromEntries(Object.entries(d).filter(([key]) => ['full', 'directors', 'cast', 'writers', 'plot', 'runtime', 'rated', 'awards', 'country', 'language'].includes(key)));
+    if (!meta.title) Object.assign(extra, { titleTried: true }, d.title ? { title: d.title } : {}, d.year && !meta.year ? { year: d.year } : {});
     const ov = mem('overrides.json'), cache = mem('cache.json');
     if (ov[ovKey(sid, itemId)]) { Object.assign(ov[ovKey(sid, itemId)], extra); flush('overrides.json'); }
     else if (cache[cacheKey(it)]) { Object.assign(cache[cacheKey(it)], extra); flush('cache.json'); }
@@ -809,7 +810,7 @@ H('sub:saveas', 'admin', async (fileId, name) => {
 app.setAppUserModelId('hr.nnes.app');
 app.whenReady().then(() => {
   win = new BrowserWindow({
-    width: 1380, height: 880, minWidth: 1040, minHeight: 640, backgroundColor: '#14080a',
+    width: 1380, height: 880, minWidth: 760, minHeight: 640, backgroundColor: '#14080a',
     autoHideMenuBar: true, title: 'NNES - Nether NFS Entertainment System',
     icon: path.join(__dirname, 'build', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
