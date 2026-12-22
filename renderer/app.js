@@ -66,8 +66,19 @@ function wantPop(items) {
     try { const r = await api.pop.get(popWait.splice(0)); S.popKey = r.hasKey; if (!r.hasKey) popAsked.clear(); gotPop(r.scores); } catch { popAsked.clear(); }
   }, 150);
 }
+// one line under the Library saying where the audience scores stand
+function drawPopState() {
+  const el = document.getElementById('popstate'); if (!el) return;
+  if (S.popKey === false) { el.textContent = 'Add an MDBList API key in Settings to see audience scores.'; return; }
+  let have = 0, none = 0, wait = 0, unmatched = 0;
+  for (const it of S.items) { const m = it.meta; if (!m || !m.imdbId) unmatched++; else if (S.pop[m.imdbId] === undefined) wait++; else if (S.pop[m.imdbId] === null) none++; else have++; }
+  const s = S.popState || {};
+  el.textContent = [`Audience scores: ${have} shown`, none && `${none} without one at MDBList`, wait && `${wait} still to fetch`, unmatched && `${unmatched} not matched to IMDb`].filter(Boolean).join(', ') + '.'
+    + (wait && s.problem ? ` ${s.problem}${s.until > Date.now() ? ' Next try at ' + new Date(s.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '.' : ''}` : '');
+}
 function gotPop(scores) {
   Object.assign(S.pop, scores);
+  drawPopState();
   if (!Object.keys(scores).length || S.popDraw) return;
   S.popDraw = setTimeout(() => {
     S.popDraw = null;
@@ -416,7 +427,7 @@ function libraryView() {
     ${sel('fo', 'Sort by', [['title', 'Title'], ['imdb', 'IMDb score'], ['rt', 'Audience score'], ['size', 'Size'], ['year', 'Year']], f.sort)}
     <span class="count" id="cnt"></span><span class="xport"><button class="btn sm" data-export="csv" title="Save the titles shown here as a spreadsheet file">Export CSV</button><button class="btn sm" data-export="html" title="Save the titles shown here as a web page you can share">Export HTML</button></span></div><div id="qb">${quotaBanner()}</div><div class="grid" id="grid"></div>`;
   const bind = (id, key) => $(id).oninput = e => { f[key] = e.target.value; drawGrid(); };
-  $('#view').insertAdjacentHTML('beforeend', '<p class="note">Audience score: Rotten Tomatoes Popcornmeter. Data via <a href="#" data-mdblist>MDBList</a>. IMDb ratings via OMDb.</p>');
+  $('#view').insertAdjacentHTML('beforeend', '<p class="note" id="popstate"></p><p class="note">Audience score: Rotten Tomatoes Popcornmeter. Data via <a href="#" data-mdblist>MDBList</a>. IMDb ratings via OMDb.</p>');
   bind('#fq', 'q'); bind('#ft', 'type'); bind('#fg', 'genre'); bind('#fqq', 'quality'); bind('#fs', 'sub'); bind('#fo', 'sort');
   drawGrid();
 }
@@ -425,6 +436,7 @@ function drawGrid() {
   const a = filtered();
   const qb = $('#qb'); if (qb) qb.innerHTML = quotaBanner();
   $('#cnt').textContent = `${a.length} of ${S.items.length} titles`;
+  drawPopState();
   g.innerHTML = a.length ? a.map(card).join('') : '<div class="empty" style="grid-column:1/-1"><b>Nothing matches</b>Loosen the filters or rescan the server.</div>';
 }
 
@@ -871,7 +883,7 @@ api.onFiles(fmQueue);
 for (const ev of ['dragover', 'drop']) window.addEventListener(ev, e => e.preventDefault());
 api.onProbeProgress(p => { if (p.sid !== S.sid) return; S.act.probe = p.done < p.total ? p : null; renderAct(); });
 api.onPop(gotPop);
-api.onPopError(m => toast('Audience scores: ' + m, true));
+api.onPopStatus(s => { if (s.problem && s.problem !== (S.popState || {}).problem) toast('Audience scores: ' + s.problem, true); S.popState = s; drawPopState(); });
 api.onMetaError(m => { S.act.meta = null; renderAct(); toast('Metadata: ' + m, true); });
 api.onProbeError(m => { S.act.probe = null; renderAct(); toast('Media info: ' + m, true); });
 document.addEventListener('error', e => {

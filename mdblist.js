@@ -7,7 +7,7 @@ const KEEP = 7 * 864e5;
 const defaultGet = url => new Promise((res, rej) => {
   https.get(url, { timeout: 10000, headers: { 'User-Agent': 'NNES' } }, r => {
     let b = ''; r.on('data', c => b += c);
-    r.on('end', () => { let body = null; try { body = JSON.parse(b); } catch { /* not JSON */ } res({ status: r.statusCode, body }); });
+    r.on('end', () => { let body = null; try { body = JSON.parse(b); } catch { /* not JSON */ } res({ status: r.statusCode, body, retryAfter: r.headers['retry-after'] }); });
   }).on('error', rej).on('timeout', function () { this.destroy(new Error('MDBList did not answer')); });
 });
 const scoreOf = body => {
@@ -15,43 +15,58 @@ const scoreOf = body => {
   const raw = r ? (r.value != null ? r.value : r.score) : null, v = raw == null || raw === '' ? NaN : Number(raw);
   return Number.isFinite(v) && v >= 0 && v <= 100 ? Math.round(v) : null;
 };
-// one score: { v } (null when the title has none), or an error with .fatal when asking again is pointless today
+// one score: { v } (null when MDBList has none). Errors with .stop end the run; others only skip that title.
+// Only a real answer about the title may be cached: an error message sent with status 200 is not "no score".
 async function lookup(get, key, id, type) {
   const r = await get(`https://api.mdblist.com/imdb/${type}/${encodeURIComponent(id)}?apikey=${encodeURIComponent(key)}`);
-  if (r.status === 200 && r.body) return { v: scoreOf(r.body) };
+  const body = r.body || {}, said = String(body.error || body.message || body.detail || '').slice(0, 120);
+  if (r.status === 200 && Array.isArray(body.ratings)) return { v: scoreOf(body), s: body.ratings.map(x => x && x.source) };
   if (r.status === 404) return { v: null };
-  const e = new Error(r.status === 401 || r.status === 403 ? 'MDBList does not accept the API key. Check it in Settings.'
-    : r.status === 429 ? 'MDBList daily limit reached. Audience scores continue tomorrow.' : 'MDBList answered with error ' + r.status);
-  e.fatal = true;
+  const limit = r.status === 429 || /limit/i.test(said), refused = r.status === 401 || r.status === 403 || /api ?key/i.test(said);
+  const e = new Error(limit ? 'MDBList limit reached' + (said ? ` (${said})` : '') : refused ? 'MDBList does not accept the API key. Check it in Settings.'
+    : `MDBList answered with error ${r.status}${said ? ': ' + said : ''}`);
+  e.stop = limit || refused;
+  if (e.stop) e.wait = Number(r.retryAfter) > 0 ? Number(r.retryAfter) * 1000 : 36e5;
   throw e;
 }
 // store: an object kept on disk by the caller. want() returns what is known now and fetches the rest in the background.
 function make({ store, save, key, send, get = defaultGet }) {
   const queue = new Map();
-  let running = false, pauseUntil = 0, lastKey = '', timer = null;
-  const fresh = id => store()[id] && Date.now() - store()[id].at < KEEP;
+  let running = false, pauseUntil = 0, lastKey = '', timer = null, problem = '';
+  // "no score" entries from 1.20.0 (without ok) may have been error messages: ask again
+  const fresh = id => { const e = store()[id]; return !!e && Date.now() - e.at < KEEP && (e.v != null || e.ok === 1); };
+  const status = () => send('pop-status', { waiting: queue.size, problem, until: pauseUntil });
+  const later = ms => { pauseUntil = Date.now() + ms; clearTimeout(timer); timer = setTimeout(work, ms + 100); if (timer.unref) timer.unref(); };
   async function work() {
-    if (running) return;
+    if (running || Date.now() < pauseUntil) return;
     running = true;
-    let n = 0;
+    let n = 0, inARow = 0;
+    const tried = new Set();
     try {
       for (const [id, type] of queue) {
-        if (Date.now() < pauseUntil || !key()) break;
-        const { v } = await lookup(get, key(), id, type);
-        store()[id] = { v, at: Date.now() }; queue.delete(id);
-        send('pop', { [id]: v });
-        if (++n % 20 === 0) save();
+        if (!key() || tried.has(id)) break;                            // a skipped title went to the back: next round
+        tried.add(id);
+        try {
+          const { v, s } = await lookup(get, key(), id, type);
+          store()[id] = v == null ? { v, at: Date.now(), ok: 1, s } : { v, at: Date.now() };
+          queue.delete(id); inARow = 0; problem = '';
+          send('pop', { [id]: v });
+          if (++n % 20 === 0) save();
+        } catch (e) {
+          problem = e.message;
+          if (e.stop) { later(e.wait); break; }
+          queue.delete(id); queue.set(id, type);                       // one bad title must not hold up the others
+          if (++inARow >= 5) { later(6e4); break; }
+        }
+        if (n % 10 === 0) status();
       }
-    } catch (e) {
-      pauseUntil = Date.now() + (e.fatal ? 36e5 : 6e4);
-      send('pop-error', e.message);
-      clearTimeout(timer); timer = setTimeout(work, pauseUntil - Date.now() + 100); if (timer.unref) timer.unref();   // try the rest later
-    } finally { running = false; if (n) save(); }
+      if (queue.size && Date.now() >= pauseUntil) later(6e5);
+    } finally { running = false; if (n) save(); status(); }
   }
   return {
     want(list) {
       const k = key(), out = {};
-      if (k !== lastKey) { lastKey = k; pauseUntil = 0; }          // a new key is tried at once
+      if (k !== lastKey) { lastKey = k; pauseUntil = 0; problem = ''; }          // a new key is tried at once
       for (const x of Array.isArray(list) ? list.slice(0, 20000) : []) {
         if (!x || !/^tt\d{5,10}$/.test(x.id)) continue;
         if (fresh(x.id)) out[x.id] = store()[x.id].v;
