@@ -56,5 +56,7 @@ contextBridge.exposeInMainWorld('api', {
   lib: { scan: (id, force) => call('lib:scan', id, !!force), cancel: id => call('lib:cancel', id) },
   onMeta: on('meta'), onMetaError: on('meta-error'), onMetaProgress: on('meta-progress'), onMetaQuota: on('meta-quota'),
   audio: { set: (sid, id, lang) => call('audio:set', sid, id, lang) },
+  update: { state: () => call('update:state'), check: () => call('update:check'), download: () => call('update:download'), install: () => call('update:install') },
+  onUpdate: on('update'),
   onProbe: on('probe'), onProbeProgress: on('probe-progress'), onProbeError: on('probe-error')
 });

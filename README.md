@@ -105,3 +105,17 @@ Admins: open a title and press **Find subtitles**. NNES searches OpenSubtitles.c
 **Access identity.** When *Access as user ID / group ID* is left blank, NNES now identifies itself as 4294967294 (-2), the same anonymous identity a Windows NFS drive uses, instead of root (which `root_squash` turns into `nobody`). Set a number there only if your server needs a specific user.
 
 **Languages (v1.11).** NNES knows about 40 languages (`renderer/langs.js`): each has a flag where one country clearly fits, otherwise a small code badge (ES, PT, AR...). In Settings you tick *Subtitle languages I want* (default English and Croatian/Serbian/Bosnian) and *Audio languages I understand without subtitles*. The first list drives the subtitle search, the flags on cards, the Library filter and the Cleanup filter; the second makes Cleanup and the "no subs" filter skip titles whose audio you understand. Audio language is read from the file (MediaInfo/ffprobe); for untagged files admins can pick it per title (*Audio is ...* in the title menu). Subtitle files are recognised by words like `English`/`Deutsch` anywhere in the name, or by a code (`.de.srt`, `.pt-BR.srt`) at the end. Settings from older versions are converted automatically. Titles scanned before 1.10 are re-read once.
+
+
+## Install and update (v1.12)
+
+**Installing.** Run `NNES-Setup-<version>.exe` from the Releases page of this repository. It is a one-click installer: no questions, no administrator rights, it installs for your Windows user, adds a desktop and Start menu shortcut and opens NNES. Your settings and library cache live in `%APPDATA%\NNES` and are kept when you update or uninstall, and a portable build uses the same folder. The installer is not code-signed, so Windows SmartScreen may say "unknown publisher" the first time: choose *More info*, then *Run anyway*.
+
+**Updating.** NNES looks for a newer release when it starts (Settings: *Updates* can turn that off, and *Update channel* can include pre-releases). If there is one, a green **Update x.y.z** button appears in the header (admins only). Clicking it shows the release notes; *Download the update* fetches it, then *Restart and install* closes NNES, installs silently and starts it again. Nothing is downloaded or installed without that click. The portable `.exe` cannot replace itself, so its button opens the download page instead.
+
+**Releasing (for the maintainer).**
+1. Change `version` in `package.json` (for example `1.12.1`), commit and push.
+2. `git tag v1.12.1` then `git push origin v1.12.1`.
+3. GitHub Actions (`.github/workflows/release.yml`) builds on Windows and publishes the Release with `NNES-Setup-1.12.1.exe`, the portable exe and the update files (`latest.yml`, `.blockmap`). Edit the Release text afterwards: it is what people see as release notes in NNES. A tag with a dash (`v1.13.0-beta.1`) is published as a pre-release, which only people on the beta channel receive.
+
+To build on your own PC instead, run `build.bat`; the files appear in `dist`. A local build does not publish anything.

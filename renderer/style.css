@@ -282,3 +282,7 @@ main{padding-top:0}.bar{margin-top:0}
 .menu .tools .btn{min-width:0}.menu .tools .push{margin-left:auto}
 .menu select.mini{padding:2px 6px;margin-left:10px;font-size:12px;width:150px}
 .menu .tools{align-items:center}
+
+.btn.upd{border-color:#6fdc6f;color:#b9f5b9;animation:updp 2.4s ease-in-out infinite}.btn.upd[data-state=downloading]{animation:none}
+@keyframes updp{50%{box-shadow:0 0 10px #6fdc6f88}}
+.notes{max-height:240px;overflow:auto;white-space:pre-wrap;background:var(--field);border:2px solid var(--line);padding:10px;font-size:12px;margin:10px 0}

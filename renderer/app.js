@@ -158,13 +158,14 @@ function shell() {
   $('#root').innerHTML = `<header class="top">
     <div class="brand">${logo(4)}<div><b>NNES</b><small>Nether NFS Entertainment System</small></div></div>
     <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="cleanup">Cleanup</button><button class="btn" data-v="settings">Settings</button></nav>
-    <div class="right"><div class="act" id="act" hidden>${logo(2, true)}<span id="actt"></span><button class="btn sm" id="stop" title="Stop reading and loading">Stop</button></div><span id="quota"></span><span id="disk"></span><span id="perm"></span><select id="srv" aria-label="Server"></select><button class="btn" id="rescan">Rescan</button>
+    <div class="right"><div class="act" id="act" hidden>${logo(2, true)}<span id="actt"></span><button class="btn sm" id="stop" title="Stop reading and loading">Stop</button></div><button class="btn upd" id="upd" hidden></button><span id="quota"></span><span id="disk"></span><span id="perm"></span><select id="srv" aria-label="Server"></select><button class="btn" id="rescan">Rescan</button>
     <span class="who">${esc(S.me.name)}<em>${esc(S.me.role)}</em></span><button class="btn" id="out">Log out</button></div></header><main id="view"></main>`;
   document.querySelectorAll('nav [data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
   $('#srv').onchange = e => { S.sid = e.target.value; localStorage.setItem('sid', S.sid); loadLib(false); };
   $('#rescan').onclick = () => S.sid && loadLib(true);
   $('#stop').onclick = stopWork;
   $('#out').onclick = async () => { await api.logout(); S.me = null; authScreen('login'); };
+  if (isAdmin()) { $('#upd').onclick = updateDialog; api.update.state().then(renderUpdate, () => {}); }
   fillServerSelect();
   const hh = () => { const h = $('.top'); if (h) document.documentElement.style.setProperty('--hh', h.offsetHeight + 'px'); };
   hh(); window.addEventListener('resize', hh);
@@ -461,6 +462,9 @@ async function settingsView() {
     <label class="wide">Play mode<select name="playMode"><option value="stream"${set.playMode !== 'drive' ? ' selected' : ''}>Stream over NFS through NNES (default)</option><option value="drive"${set.playMode === 'drive' ? ' selected' : ''}>Use the mapped drive set on the server (Edit server &gt; Mapped drive for Play)</option></select></label>
     <label class="wide">Video player for the Play button (optional)<input name="playerPath" value="${esc(set.playerPath || '')}" placeholder="C:\\Program Files\\VideoLAN\\VLC\\vlc.exe"></label>
     <div class="wide toolbox"><span id="playst">Checking for a video player...</span><button type="button" class="btn sm" id="playpick">Choose player...</button></div>
+    <label>Updates<select name="updateAuto"><option value="on"${set.updateAuto !== 'off' ? ' selected' : ''}>Look for a new version when NNES starts</option><option value="off"${set.updateAuto === 'off' ? ' selected' : ''}>Never look automatically</option></select></label>
+    <label>Update channel<select name="updateChannel"><option value="stable"${set.updateChannel !== 'beta' ? ' selected' : ''}>Stable releases only</option><option value="beta"${set.updateChannel === 'beta' ? ' selected' : ''}>Also pre-releases (beta)</option></select></label>
+    <div class="wide toolbox"><span id="updst">${updStatus(S.upd || { state: 'idle', current: '' })}</span><button type="button" class="btn sm" id="updcheck">Check for updates</button></div>
     <label class="wide">Use a different MediaInfo.exe or ffprobe.exe (optional)<input name="probeTool" value="${esc(set.probeTool || '')}" placeholder="C:\\tools\\MediaInfo\\MediaInfo.exe"></label>
     <div class="acts wide"><button class="btn primary">Save</button><button type="button" class="btn" data-act="clearcache">Clear poster and rating cache</button><button type="button" class="btn" data-act="clearprobe">Clear media info cache</button></div></form></section></div>`;
   const syncMode = () => { document.querySelectorAll('[data-only]').forEach(el => { el.style.display = el.dataset.only.split(' ').includes($('#smode').value) ? '' : 'none'; }); $('#shost').required = $('#smode').value !== 'mount'; };
@@ -472,6 +476,8 @@ async function settingsView() {
     el.className = t.error ? 'bad' : 'good'; b.hidden = !t.error;
   };
   toolStatus();
+  $('#updcheck').onclick = () => { renderUpdate({ ...(S.upd || {}), state: 'checking' }); api.update.check().then(renderUpdate, err => toast(err.message, true)); };
+  api.update.state().then(renderUpdate, () => {});
   api.play.status().then(p => { const el = $('#playst'); if (el) el.innerHTML = p.found ? `Play button uses: ${esc(p.name)}<code class="path">${esc(p.path)}</code>` : 'No video player found. Install VLC (free) or choose another player.'; }, () => {});
   $('#playpick').onclick = async () => { try { const p = await api.play.choose(); if (p) { $('#playst').innerHTML = `Play button uses: ${esc(p.name)}<code class="path">${esc(p.path)}</code>`; document.querySelector('[name=playerPath]').value = p.path; } } catch (err) { toast(err.message, true); } };
   $('#tooldl').onclick = async ev => {
@@ -577,6 +583,33 @@ function openModal(html) {
 
 /* ---------- title menu: details, Assist, rename, move, delete ---------- */
 const baseName = p => p.slice(p.lastIndexOf('/') + 1);
+// ---- updates ----
+const updStatus = st => esc(({
+  idle: st.current ? 'NNES ' + st.current : '', checking: 'Looking for a new version...', none: `NNES ${st.current} is the latest version.`,
+  available: `Version ${st.version} is available.`, downloading: `Downloading version ${st.version}: ${st.percent || 0}%`, ready: `Version ${st.version} is downloaded and ready to install.`,
+  error: st.error || 'Could not check for updates.' }[st.state] || '')) + (st.how === 'portable' ? ' <small>(portable version: updates open the download page; the installer version updates itself)</small>' : st.how === 'dev' ? ' <small>(development run)</small>' : '');
+function renderUpdate(st) {
+  if (!st) return;
+  S.upd = st; const b = $('#upd'), t = isAdmin() && ({ available: 'Update ' + st.version, downloading: 'Downloading ' + (st.percent || 0) + '%', ready: 'Restart to update' }[st.state]);
+  if (b) { b.hidden = !t; if (t) b.textContent = t; b.dataset.state = st.state; }
+  const el = $('#updst'); if (el) el.innerHTML = updStatus(st);
+  if (S.updM && document.body.contains(S.updM.dlg)) updView(S.updM);
+}
+function updView(M) {
+  const st = S.upd || {}, btn = { available: st.how === 'installer' ? ['download', 'Download the update'] : ['download', 'Open the download page'], ready: ['install', 'Restart and install'], error: ['check', 'Try again'], none: ['check', 'Check again'], idle: ['check', 'Check now'] }[st.state];
+  M.set(`${head('NNES update')}<p>Installed version: <b>${esc(st.current)}</b>${st.version ? ` &nbsp; New version: <b>${esc(st.version)}</b>` : ''}</p>
+    ${st.notes ? `<pre class="notes">${esc(st.notes)}</pre>` : ''}<p class="note">${updStatus(st)}</p>
+    <div class="acts">${btn ? `<button class="btn primary" data-updact="${btn[0]}">${btn[1]}</button>` : ''}</div>
+    ${st.state === 'ready' ? '<p class="note">NNES closes, installs the update and opens again by itself. Your settings and library are kept.</p>' : st.state === 'downloading' ? '<p class="note">You can close this window: the download continues.</p>' : ''}`);
+}
+function updateDialog() {
+  const M = S.updM = openModal(); updView(M);
+  M.dlg.addEventListener('click', async e => {
+    const b = e.target.closest('[data-updact]'); if (!b) return;
+    try { const a = b.dataset.updact; if (a === 'check') renderUpdate({ ...S.upd, state: 'checking' }); if (a === 'install') { await api.update.install(); return; } renderUpdate(await api.update[a]()); }
+    catch (err) { toast(err.message, true); }
+  });
+}
 const head = (t, x = true) => `<div class="phead"><h2>${esc(t)}</h2>${x ? '<button class="btn sm" data-do="close">Close</button>' : ''}</div>`;
 function itemMenu(id) {
   const it = S.items.find(i => i.id === id); if (!it) return;
@@ -795,6 +828,7 @@ api.onMeta(d => { if (d.sid !== S.sid) return; const it = S.items.find(i => i.id
 api.onMetaQuota(q => { const was = S.quota && S.quota.state; S.quota = { ...S.quota, ...q }; renderQuota(); if (q.state && q.state !== 'ok' && was !== q.state) { S.act.meta = null; renderAct(); toast(q.state === 'exhausted' ? 'OMDb daily limit reached. Poster loading paused until tomorrow.' : 'OMDb limit almost reached. Poster loading paused.', true); later(); } });
 api.onMetaProgress(p => { if (p.sid !== S.sid) return; S.act.meta = !p.paused && p.done < p.total ? p : null; renderAct(); if (!S.act.meta) later(); });
 api.onProbe(d => { if (d.sid !== S.sid) return; const it = S.items.find(i => i.id === d.id); if (it && d.info) Object.assign(it, d.info); later(); });
+api.onUpdate(renderUpdate);
 api.onProbeProgress(p => { if (p.sid !== S.sid) return; S.act.probe = p.done < p.total ? p : null; renderAct(); });
 api.onMetaError(m => { S.act.meta = null; renderAct(); toast('Metadata: ' + m, true); });
 api.onProbeError(m => { S.act.probe = null; renderAct(); toast('Media info: ' + m, true); });

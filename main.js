@@ -180,6 +180,8 @@ H('settings:set', 'admin', s => {
   const next = { ...old, omdbKey: String(s.omdbKey || '').trim(), probeTool: String(s.probeTool || '').trim(), omdbLimit: parseInt(s.omdbLimit, 10) || 1000, playerPath: String(s.playerPath || '').trim(), playMode: s.playMode === 'drive' ? 'drive' : 'stream',
     osKey: cleanKey(s.osKey), osUser, osLimit: parseInt(s.osLimit, 10) || '' };
   const pick = v => [...new Set(String(v).split(',').map(LG.legacy).filter(LG.known))];
+  if (['on', 'off'].includes(s.updateAuto)) next.updateAuto = s.updateAuto;
+  if (['stable', 'beta'].includes(s.updateChannel)) next.updateChannel = s.updateChannel;
   if (s.subLangs !== undefined) next.subLangs = pick(s.subLangs);                 // only when the form sent them: the sign-in and Test buttons save a partial form first
   if (s.audioLangs !== undefined) { next.audioLangs = pick(s.audioLangs); delete next.understand; }
   if (osUser !== (old.osUser || '')) { delete next.osToken; delete next.osPassEnc; }       // a different account: forget the old login
@@ -815,5 +817,9 @@ app.whenReady().then(() => {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  updates.startup();
 });
 app.on('window-all-closed', () => app.quit());
+
+/* ---------- updates (GitHub Releases) ---------- */
+const updates = require('./updater.js').setup({ app, shell, H, send, rd, wr, version: require('./package.json').version, repo: require('./package.json').build.publish.owner + '/' + require('./package.json').build.publish.repo, apiBase: process.env.NNES_UPDATE_API || undefined });
