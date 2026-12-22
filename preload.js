@@ -54,7 +54,10 @@ contextBridge.exposeInMainWorld('api', {
     remove: (sid, ticket, permanent) => call('fm:delete', sid, ticket, permanent),
     bin: sid => call('fm:bin', sid), restore: (sid, id, n) => call('fm:restore', sid, id, n), purge: (sid, id, n) => call('fm:purge', sid, id, n), pick: kind => call('fm:pick', kind), upload: (sid, local, dest) => call('fm:upload', sid, local, dest),
     download: (sid, paths, withSubs) => call('fm:download', sid, paths, withSubs), queue: () => call('fm:queue'), job: (act, id) => call('fm:job', act, id),
-    pathOf: file => webUtils.getPathForFile(file)
+    pathOf: file => webUtils.getPathForFile(file),
+    log: sid => call('fm:log', sid), undo: (sid, id) => call('fm:undo', sid, id),
+    renamePlan: (sid, dir, template) => call('fm:renamePlan', sid, dir, template), renameApply: (sid, rows) => call('fm:renameApply', sid, rows),
+    tidyPlan: (sid, dir) => call('fm:tidyPlan', sid, dir), tidyApply: (sid, dir, pick) => call('fm:tidyApply', sid, dir, pick)
   },
   onFiles: on('fm-queue'),
   lib: { scan: (id, force) => call('lib:scan', id, !!force), cancel: id => call('lib:cancel', id) },

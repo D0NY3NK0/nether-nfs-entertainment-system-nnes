@@ -23,7 +23,7 @@ const okName = n => {
 async function list(f, dir) {
   const all = await f.list(dir), shown = all.filter(visible);
   shown.sort((a, b) => (a.type === 'dir' ? 0 : 1) - (b.type === 'dir' ? 0 : 1) || a.name.localeCompare(b.name, undefined, { numeric: true }));
-  return { dir, entries: shown.map(e => ({ name: e.name, dir: e.type === 'dir', video: e.type === 'file' && VID.test(e.name), size: e.type === 'dir' ? null : e.size, mtime: e.mtime })), hidden: all.filter(e => e.name !== TRASH).length - shown.length };
+  return { dir, entries: shown.map(e => ({ name: e.name, dir: e.type === 'dir', video: e.type === 'file' && VID.test(e.name), size: e.type === 'dir' ? null : e.size, mtime: e.mtime })), hidden: all.filter(e => e.name !== TRASH && e.name !== '.nnes-log').length - shown.length };
 }
 // the entry behind a picked path: it must be something the File Manager shows
 async function picked(f, p) {
@@ -197,6 +197,7 @@ async function trash(f, paths, by) {
     const why = err.nfs === 18 || err.code === 'EXDEV' ? 'it is on a different disk of the server than the Recycle bin. Use "Delete permanently" for it.' : err.message;
     throw new Error(`${done.length ? done.length + ' item(s) were moved to the Recycle bin, then one failed: ' : 'Could not move to the Recycle bin: '}${why}`);
   }
+  done.binId = id;
   return done;
 }
 // entries, newest first, with only the items still in the bin

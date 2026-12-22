@@ -42,7 +42,7 @@ function fmDraw() {
       <td class="nm"><span class="fi ${e.dir ? 'd' : e.video ? 'v' : 's'}">${e.dir ? 'DIR' : e.video ? 'VID' : 'SUB'}</span>${e.dir ? `<button class="lnk" data-cd="${esc(fmPath(e.name))}">${esc(e.name)}</button>` : esc(e.name)}</td>
       <td class="sz">${e.dir ? '' : e.size < 2 ** 20 ? Math.ceil(e.size / 1024) + ' KB' : fmtSize(e.size)}</td>
       <td class="dt">${e.mtime ? new Date(e.mtime * 1000).toLocaleDateString() : ''}</td></tr>`).join('') : '';
-  el.innerHTML = `<div class="fmbar">${b('up', 'Up', !!FM.dir && !FM.loading)}${b('refresh', 'Refresh', !FM.loading)}${b('upfiles', 'Upload files', idle && !!d)}${b('upfolder', 'Upload folder', idle && !!d)}${b('download', 'Download', !FM.busy && !FM.loading && n > 0)}${b('bin', 'Recycle bin', idle)}<span class="gap"></span>
+  el.innerHTML = `<div class="fmbar">${b('up', 'Up', !!FM.dir && !FM.loading)}${b('refresh', 'Refresh', !FM.loading)}${b('upfiles', 'Upload files', idle && !!d)}${b('upfolder', 'Upload folder', idle && !!d)}${b('download', 'Download', !FM.busy && !FM.loading && n > 0)}${b('bin', 'Recycle bin', idle)}${b('log', 'Activity', idle)}${b('batch', 'Batch rename', idle && !!d)}${b('tidy', 'Tidy up', idle && !!d)}<span class="gap"></span>
       ${b('mkdir', 'New folder', idle && !!d)}${b('rename', 'Rename', idle && n === 1)}${b('copy', 'Copy to...', idle && n > 0)}${b('move', 'Move to...', idle && n > 0)}${b('delete', 'Delete', idle && n > 0, 'danger')}</div>
     <div class="crumbs">${crumbs}</div>
     ${ro ? '<p class="warn">This server is read-only for this PC, so files cannot be changed.</p>' : ''}
@@ -54,7 +54,7 @@ function fmDraw() {
 function fmClick(e) {
   const cd = e.target.closest('[data-cd]'); if (cd) return fmLoad(cd.dataset.cd);
   const act = e.target.closest('[data-fm]');
-  if (act) return ({ up: () => fmLoad(FM.dir.includes('/') ? FM.dir.slice(0, FM.dir.lastIndexOf('/')) : ''), refresh: () => fmLoad(FM.dir), mkdir: fmMkdir, rename: fmRename, copy: () => fmPick('copy'), move: () => fmPick('move'), delete: fmDelete, bin: fmBin, upfiles: () => api.files.pick('files').then(fmUpload), upfolder: () => api.files.pick('folder').then(fmUpload), download: fmDownload })[act.dataset.fm]();
+  if (act) return ({ up: () => fmLoad(FM.dir.includes('/') ? FM.dir.slice(0, FM.dir.lastIndexOf('/')) : ''), refresh: () => fmLoad(FM.dir), mkdir: fmMkdir, rename: fmRename, copy: () => fmPick('copy'), move: () => fmPick('move'), delete: fmDelete, bin: fmBin, log: fmLog, batch: fmBatch, tidy: fmTidy, upfiles: () => api.files.pick('files').then(fmUpload), upfolder: () => api.files.pick('folder').then(fmUpload), download: fmDownload })[act.dataset.fm]();
   if (e.target.closest('[data-all]')) { FM.sel = new Set(e.target.checked ? FM.data.entries.map(x => x.name) : []); return fmDraw(); }
   const tr = e.target.closest('tr[data-n]'); if (!tr) return;
   const names = FM.data.entries.map(x => x.name), name = tr.dataset.n;
@@ -207,4 +207,75 @@ function fmQueue(list) {
     return `<div class="fmjob ${j.status}"><div class="grow"><b>${esc(j.title)}</b> <small>${state}${j.status === 'running' && j.file ? ' &middot; ' + esc(j.file) : ''}</small><div class="fmprog"><i style="width:${pct}%"></i></div></div>
       ${j.status === 'running' || j.status === 'queued' ? btn('stop', j.id, 'Stop') : j.status === 'done' ? '' : btn('resume', j.id, j.type === 'copy' ? 'Start again' : 'Resume')}${j.status === 'running' ? '' : btn('remove', j.id, 'Remove')}</div>`;
   }).join('');
+}
+
+function fmLog() {
+  const M = openModal();
+  const show = async () => {
+    M.set(`${head('Activity', false)}<p class="note">Reading...</p>`);
+    let list; try { list = await api.files.log(S.sid); } catch (err) { toast(err.message, true); return M.close(); }
+    M.set(`${head('Activity', false)}<p class="note">${list.length ? 'What was done to the files on this server, newest first.' : 'Nothing has been recorded yet.'}</p>
+      <div class="bin">${list.map(x => `<div class="cand"><div class="grow"><b>${esc(x.text)}</b><small>${new Date(x.when).toLocaleString()}${x.by ? ' by ' + esc(x.by) : ''}${x.undone ? ' &middot; undone' : ''}</small></div>
+        ${x.canUndo ? `<button class="btn sm" data-undo="${esc(x.id)}">Undo</button>` : ''}</div>`).join('')}</div>
+      <div class="acts"><button class="btn" data-do="close">Close</button></div>`);
+  };
+  M.dlg.addEventListener('click', async e => {
+    if (e.target.closest('[data-do]')) return M.close();
+    const b = e.target.closest('[data-undo]'); if (!b) return;
+    b.disabled = true;
+    try { await api.files.undo(S.sid, b.dataset.undo); toast('Undone'); S.stale = true; } catch (err) { toast(err.message, true); }
+    await show(); fmLoad(FM.dir);
+  });
+  show();
+}
+// batch rename and tidy up work from a fresh library scan
+async function fmScanned(M) {
+  M.set(`${head('One moment', false)}<p class="note">Reading the library...</p>`);
+  const r = await api.lib.scan(S.sid, false);
+  if (r.cancelled) throw new Error('Scan stopped');
+  S.items = r.items; S.perms = r.perms || null; S.stale = false;
+}
+function fmBatch() {
+  const M = openModal(), dir = FM.dir;
+  let template = '{title} ({year})', plan = null;
+  const draw = () => {
+    M.set(`${head('Batch rename', false)}<p class="note">Movies in <b>${esc(dir || 'the whole library')}</b>. Edit any name, untick what should stay. Video, its subtitles and its own folder are renamed together.</p>
+      <label>Name pattern<select name="t">${['{title} ({year})', '{title} ({year}) [{quality}]', '{title}.{year}'].map(t => `<option ${t === template ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+      <div class="bin">${plan.rows.map((r, i) => `<div class="cand"><input type="checkbox" data-i="${i}" ${r.matched ? 'checked' : ''}><div class="grow"><small>${esc(r.old)}${r.folder ? ' (folder)' : ''}${r.matched ? '' : ' &middot; not matched, check the name'}</small><input class="nn" data-n="${i}" value="${esc(r.name)}"></div></div>`).join('') || '<p class="note">Every movie here already has this kind of name.</p>'}</div>
+      ${plan.skipped.length ? `<p class="note">Left alone: ${plan.skipped.slice(0, 8).map(s => esc(s.old) + ' (' + s.why + ')').join(', ')}${plan.skipped.length > 8 ? ' and ' + (plan.skipped.length - 8) + ' more' : ''}</p>` : ''}
+      <div class="acts">${plan.rows.length ? '<button class="btn primary" data-do="go">Rename ticked</button>' : ''}<button class="btn" data-do="close">Cancel</button></div>`);
+    M.dlg.querySelector('[name=t]').onchange = e => { template = e.target.value; load(); };
+  };
+  const load = async () => { try { plan = await api.files.renamePlan(S.sid, dir, template); draw(); } catch (err) { toast(err.message, true); M.close(); } };
+  M.dlg.addEventListener('click', e => {
+    const d = e.target.closest('[data-do]'); if (!d) return;
+    if (d.dataset.do === 'close') return M.close();
+    const rows = [...M.dlg.querySelectorAll('[data-i]:checked')].map(c => ({ id: plan.rows[c.dataset.i].id, name: M.dlg.querySelector(`[data-n="${c.dataset.i}"]`).value }));
+    if (!rows.length) return toast('Nothing is ticked', true);
+    M.close(); fmRun(() => api.files.renameApply(S.sid, rows), r => { if (r.errors.length) toast(`Renamed ${r.count}. Not renamed: ${r.errors.join('; ')}`, true); else return `Renamed ${r.count} movie(s). Undo is under Activity.`; });
+  });
+  fmScanned(M).then(load, err => { toast(err.message, true); M.close(); });
+}
+function fmTidy() {
+  const M = openModal(), dir = FM.dir;
+  const row = (k, path, title, detail, on) => `<label class="cand"><input type="checkbox" data-k="${k}" value="${esc(path)}" ${on ? 'checked' : ''}><div class="grow"><b>${esc(title)}</b><small>${esc(detail)}</small></div></label>`;
+  const rel = p => (dir ? p.slice(dir.length + 1) : p);
+  const load = async () => {
+    await fmScanned(M);
+    const p = await api.files.tidyPlan(S.sid, dir);
+    const none = !p.loose.length && !p.empty.length && !p.leftover.length;
+    M.set(`${head('Tidy up', false)}<p class="note">In <b>${esc(dir || 'the whole library')}</b>. Only ticked rows are changed.${none ? ' Nothing to tidy here.' : ''}</p><div class="bin">
+      ${p.loose.length ? '<h3>Loose movies: put each in its own folder</h3>' + p.loose.map(x => row('loose', x.path, x.name, 'into ' + x.folder + '/' + (x.files.length > 1 ? `, with ${x.files.length - 1} subtitle(s)` : ''), false)).join('') : ''}
+      ${p.empty.length ? '<h3>Empty folders: remove</h3>' + p.empty.map(x => row('empty', x.path, rel(x.path), 'nothing inside', true)).join('') : ''}
+      ${p.leftover.length ? '<h3>Folders without a video: move to Recycle bin</h3>' + p.leftover.map(x => row('leftover', x.path, rel(x.path), x.count + ' file(s): ' + x.files.join(', '), false)).join('') : ''}</div>
+      <div class="acts">${none ? '' : '<button class="btn primary" data-do="go">Apply</button>'}<button class="btn" data-do="close">Cancel</button></div>`);
+  };
+  M.dlg.addEventListener('click', e => {
+    const d = e.target.closest('[data-do]'); if (!d) return;
+    if (d.dataset.do === 'close') return M.close();
+    const pick = { loose: [], empty: [], leftover: [] };
+    M.dlg.querySelectorAll('[data-k]:checked').forEach(c => pick[c.dataset.k].push(c.value));
+    M.close(); fmRun(() => api.files.tidyApply(S.sid, dir, pick), r => { if (r.errors.length) toast('Some rows failed: ' + r.errors.join('; '), true); else return 'Done. Undo is under Activity.'; });
+  });
+  load().catch(err => { toast(err.message, true); M.close(); });
 }

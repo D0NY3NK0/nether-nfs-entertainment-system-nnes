@@ -488,6 +488,7 @@ async function withFs(s, fn) {
       return await fn({
         rename: async (from, to) => { const [fd, fn_] = parentOf(from), [td, tn] = parentOf(to); await c.rename(await dirFh(fd), fn_, await dirFh(td), tn); },
         readFile: async rel => { const [d, n] = parentOf(rel); const r = await c.lookup(await dirFh(d), n); return c.readRange(r.fh, 0, Math.min(r.attrs.size, 1 << 22)); },
+        removeDir: async rel => { const [d, n] = parentOf(rel); await c.rmdir(await dirFh(d), n); },
         removeFile: async rel => { const [d, n] = parentOf(rel); await c.remove(await dirFh(d), n); },
         removeTree: async rel => { const [d, n] = parentOf(rel); await c.rmTree(await dirFh(d), n); },
         writeFile: async (rel, buf) => { const [d, n] = parentOf(rel); await c.createFile(await dirFh(d), n, buf); },
@@ -509,6 +510,7 @@ async function withFs(s, fn) {
     caseInsensitive: process.platform === 'win32',
     rename: (from, to) => fs.promises.rename(at(from), at(to)),
     readFile: rel => fs.promises.readFile(at(rel)),
+    removeDir: rel => fs.promises.rmdir(at(rel)),
     removeFile: rel => fs.promises.unlink(at(rel)),
     removeTree: rel => fs.promises.rm(at(rel), { recursive: true }),
     writeFile: (rel, buf) => fs.promises.writeFile(at(rel), buf, { flag: 'wx' }),
@@ -543,7 +545,11 @@ const baseOf = p => p.slice(p.lastIndexOf('/') + 1);
 const join = (d, n) => (d ? d + '/' + n : n);
 
 /* ---------- File Manager (admin) ---------- */
-const fsops = require('./fsops.js');
+const fsops = require('./fsops.js'), journal = require('./journal.js'), tidy = require('./tidy.js');
+// the log is a convenience: failing to write it never fails the change itself
+const note = async (f, action, text, undo) => { try { await journal.add(f, { by: session ? session.name : '', action, text, undo }); } catch (e) { console.error('activity log', e.message); } };
+const short = list => (list.length === 1 ? list[0].split('/').pop() : list.length + ' items');
+const moveSteps = moves => moves.map(([a, b]) => ['move', a, b]);
 // Files moved: carry the Assist choice, stated audio language and cached media info to the new paths, and keep the last scan usable.
 function movedFiles(sid, pairs) {
   const to = p => { for (const [a, b] of pairs) if (p === a || p.startsWith(a + '/')) return b + p.slice(a.length); return p; };
@@ -581,13 +587,15 @@ function transfers() {
           if (job.type === 'copy') {
             let total = 0;
             const r = await fsops.transfer(f, 'copy', job.paths, job.dest, job.withSubs, { progress: p => { if (!total) hooks.total(total = p.total); hooks.file(p.file); hooks.bytes(p.done - job.done); }, cancelled: hooks.cancelled });
+            if (r.done.length) await note(f, 'copy', `Copied ${short(job.paths)} to ${job.dest || 'library root'}`);
             return { cancelled: r.cancelled };
           }
-          if (job.type === 'upload') { const { src, picks } = await tx.localPicks(job.local, job.dest); await tx.send(src, f, picks, job, hooks); }
+          if (job.type === 'upload') { const { src, picks } = await tx.localPicks(job.local, job.dest); await tx.send(src, f, picks, job, hooks); await note(f, 'upload', `Uploaded ${short(job.local.map(p => path.basename(p)))} to ${job.dest || 'library root'}`); }
           else {
             const picks = [];
             for (const p of job.paths) picks.push({ from: p, to: p.split('/').pop(), e: await fsops.picked(f, p) });
             await tx.send(f, tx.pc(job.localDir), picks, job, hooks);
+            await note(f, 'download', 'Downloaded ' + short(job.paths));
           }
         });
       } finally { if (job.type !== 'download') stale.add(job.sid); }
@@ -618,17 +626,24 @@ H('fm:inspect', 'admin', (sid, paths, withSubs) => withFs(getServer(sid), async 
   deleteTickets.clear(); deleteTickets.set(ticket, { sid, paths: r.paths });
   return { ...r, ticket };
 }));
-H('fm:mkdir', 'admin', (sid, dir, name) => change(sid, 'New folder', f => fsops.mkdir(f, segs(dir).join('/'), name)));
+H('fm:mkdir', 'admin', (sid, dir, name) => change(sid, 'New folder', async f => {
+  const to = await fsops.mkdir(f, segs(dir).join('/'), name);
+  await note(f, 'folder', 'New folder ' + to, { steps: [['mkdir', to]] });
+  return to;
+}));
 H('fm:rename', 'admin', (sid, p, name, withSubs) => change(sid, 'Renaming', async f => {
   freeOf(sid, [segs(p).join('/')]);
   const moves = await fsops.rename(f, segs(p).join('/'), name, !!withSubs);
-  movedFiles(sid, moves); return moves.length;
+  movedFiles(sid, moves);
+  await note(f, 'rename', `Renamed ${moves[0][0]} to ${moves[0][1].split('/').pop()}`, { steps: moveSteps(moves) });
+  return moves.length;
 }));
 H('fm:transfer', 'admin', (sid, op, paths, dest, withSubs) => {
   if (op === 'move') return change(sid, 'Moving', async f => {
     freeOf(sid, rels(paths));
     const r = await fsops.transfer(f, 'move', rels(paths), segs(dest).join('/'), !!withSubs);
     movedFiles(sid, r.done);
+    await note(f, 'move', `Moved ${short(r.done.map(m => m[0]))} to ${segs(dest).join('/') || 'library root'}`, { steps: moveSteps(r.done) });
     return { count: r.done.length, links: r.links };
   });
   if (op !== 'copy') throw new Error('Unknown operation');
@@ -671,11 +686,66 @@ H('fm:delete', 'admin', (sid, ticket, permanent) => {
   const t = deleteTickets.get(ticket);
   if (!t || t.sid !== sid) throw new Error('Select the items and press Delete again');
   deleteTickets.delete(ticket);
-  return change(sid, 'Deleting', async f => { freeOf(sid, t.paths); return (permanent ? await fsops.remove(f, t.paths) : await fsops.trash(f, t.paths, session.name)).length; });
+  return change(sid, 'Deleting', async f => {
+    freeOf(sid, t.paths);
+    const done = permanent ? await fsops.remove(f, t.paths) : await fsops.trash(f, t.paths, session.name);
+    await note(f, permanent ? 'delete' : 'recycle', `${permanent ? 'Deleted permanently' : 'Moved to Recycle bin'}: ${done.join(', ')}`, done.binId ? { bin: done.binId } : null);
+    return done.length;
+  });
 });
 H('fm:bin', 'admin', sid => withFs(getServer(sid), f => fsops.binList(f)));
-H('fm:restore', 'admin', (sid, id, n) => change(sid, 'Restoring', f => fsops.restore(f, id, n)));
-H('fm:purge', 'admin', (sid, id, n) => change(sid, 'Deleting', f => fsops.purge(f, id, n)));
+H('fm:restore', 'admin', (sid, id, n) => change(sid, 'Restoring', async f => {
+  const to = await fsops.restore(f, id, n); await note(f, 'restore', 'Restored ' + to); return to;
+}));
+H('fm:purge', 'admin', (sid, id, n) => change(sid, 'Deleting', async f => {
+  await fsops.purge(f, id, n); await note(f, 'delete', id ? 'Deleted one item from the Recycle bin' : 'Emptied the Recycle bin');
+}));
+H('fm:log', 'admin', sid => withFs(getServer(sid), f => journal.list(f)));
+H('fm:undo', 'admin', (sid, id) => change(sid, 'Undo', async f => {
+  const pending = transfers().pending(sid);
+  if (pending.length) throw new Error('Wait for the transfers to finish before using Undo');
+  const r = await journal.undo(f, id);
+  movedFiles(sid, r.moves);
+  await note(f, 'undo', 'Undid: ' + r.text);
+  return r.text;
+}));
+/* ---- batch rename and tidy up ---- */
+const scanOf = sid => { const items = scans.get(sid); if (!items || stale.has(sid)) throw new Error('Reading the library first'); return items; };
+const metaFor = sid => it => metaOf(sid, it);
+// every row is applied completely or not at all; one bad row does not stop the others
+async function applyRows(sid, f, rows) {
+  const steps = [], errors = [];
+  for (const row of rows) {
+    try { const s = await row.steps(); freeOf(sid, s.map(x => x[1])); steps.push(...await journal.run(f, s)); }
+    catch (e) { errors.push(row.label + ': ' + e.message); }
+  }
+  return { steps, errors };
+}
+H('fm:renamePlan', 'admin', (sid, dir, template) => tidy.renameRows(scanOf(sid), metaFor(sid), segs(dir).join('/'), String(template || '')));
+H('fm:renameApply', 'admin', (sid, rows) => change(sid, 'Batch rename', async f => {
+  const items = scanOf(sid);
+  const r = await applyRows(sid, f, (Array.isArray(rows) ? rows : []).map(x => { const it = items.find(i => i.id === x.id && i.type === 'movie'); return { label: String(x.name), steps: () => { if (!it) throw new Error('no longer in the library'); return tidy.renameSteps(f, it, x.name); } }; }));
+  const count = rows.length - r.errors.length;
+  movedFiles(sid, journal.movesOf(r.steps));
+  if (r.steps.length) await note(f, 'batch', `Batch renamed ${count} movie(s)`, { steps: r.steps });
+  return { count, errors: r.errors };
+}));
+H('fm:tidyPlan', 'admin', (sid, dir) => withFs(getServer(sid), f => tidy.tidyPlan(f, segs(dir).join('/'), scanOf(sid), metaFor(sid))));
+H('fm:tidyApply', 'admin', (sid, dir, pick) => change(sid, 'Tidy up', async f => {
+  const at = segs(dir).join('/'), plan = await tidy.tidyPlan(f, at, scans.get(sid) || [], metaFor(sid));        // planned again: only what is still true is done
+  const want = k => new Set(Array.isArray(pick && pick[k]) ? pick[k] : []);
+  const l = want('loose'), e = want('empty'), o = want('leftover');
+  const r = await applyRows(sid, f, [...plan.loose.filter(x => l.has(x.path)).map(x => ({ label: x.name, steps: async () => tidy.looseSteps(at, x) })),
+    ...plan.empty.filter(x => e.has(x.path)).map(x => ({ label: x.path, steps: async () => tidy.emptySteps(x) }))]);
+  movedFiles(sid, journal.movesOf(r.steps));
+  if (r.steps.length) await note(f, 'tidy', 'Tidied up ' + (at || 'library root'), { steps: r.steps });
+  const bin = plan.leftover.filter(x => o.has(x.path)).map(x => x.path);
+  if (bin.length) {
+    try { freeOf(sid, bin); const done = await fsops.trash(f, bin, session.name); await note(f, 'recycle', 'Moved to Recycle bin: ' + done.join(', '), { bin: done.binId }); }
+    catch (err) { r.errors.push(err.message); }
+  }
+  return { errors: r.errors };
+}));
 
 /* ---------- Play ---------- */
 // Direct NFS: NNES reads the file itself and serves it to the player on 127.0.0.1 (see stream.js), so neither a Windows NFS client

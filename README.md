@@ -51,6 +51,11 @@ The **Files** tab shows folders, videos and subtitles of the library root: New f
 - Each file is written as `.nnespart` and renamed when complete. In a folder upload, the files finished before a stop stay there.
 - Remove an unfinished transfer to delete its half-written file.
 
+### Activity, batch rename, tidy up (v1.17)
+- **Activity** lists what was done on this server, by whom (kept in a hidden `.nnes-log` folder, last 300 entries). Renames, moves, new folders, recycled items, batch renames and tidy-ups can be undone; undo never overwrites.
+- **Batch rename** proposes "Title (Year)" for the movies in the open folder; edit or untick rows before applying. Video, subtitles and the movie's own folder change together.
+- **Tidy up** can put loose movies into their own folders, remove empty folders and move folders without a video to the Recycle bin.
+
 
 ## Themes
 Nether, Overworld (light), End, Warden. Pick them in Settings (read-only users see just this Appearance panel).
