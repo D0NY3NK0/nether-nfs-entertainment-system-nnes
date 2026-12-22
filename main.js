@@ -497,7 +497,9 @@ async function withFs(s, fn) {
         stat,
         mkdir: async (rel, like) => { const [d, n] = parentOf(rel); await c.mkdir(await dirFh(d), n, (await modeOf(like, 0o755)) | 0o700); },
         copyFile: async (from, to, onBytes, check) => { const [d, n] = parentOf(to); await c.copyFile(await dirFh(from), await dirFh(d), n, (await modeOf(from, 0o644)) | 0o600, onBytes, check); },
-        free: async () => (await c.fsstat(base)).avail
+        free: async () => (await c.fsstat(base)).avail,
+        reader: async rel => { const [d, n] = parentOf(rel); const r = await c.lookup(await dirFh(d), n); return { read: (off, len) => c.readRange(r.fh, off, len, 32768, 16) }; },
+        writer: async rel => { const [d, n] = parentOf(rel); return c.openWriter(await dirFh(d), n, 0o644); }
       });
     } finally { c.close(); }
   }
@@ -525,7 +527,9 @@ async function withFs(s, fn) {
       const count = new Transform({ transform(chunk, _e, cb) { try { if (check) check(); if (onBytes) onBytes(chunk.length); cb(null, chunk); } catch (e) { stop = e; cb(e); } } });
       try { await pipeline(fs.createReadStream(at(from)), count, fs.createWriteStream(at(to), { flags: 'wx' })); } catch (e) { throw stop || e; }
     },
-    free: async () => { const x = await fs.promises.statfs(root); return x.bavail * x.bsize; }
+    free: async () => { const x = await fs.promises.statfs(root); return x.bavail * x.bsize; },
+    reader: rel => tx.pc(root).reader(rel),
+    writer: rel => tx.pc(root).writer(rel)
   });
 }
 const itemOf = (sid, id) => {
@@ -560,14 +564,51 @@ function movedFiles(sid, pairs) {
   }
   flush('probe.json');
 }
-let fmJob = null;          // one change at a time
+const tx = require('./transfers.js');
+let fmJob = null;          // one direct change at a time; long transfers go through the queue
 const deleteTickets = new Map();
+const overlaps = (a, b) => !a || !b || a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
+let queueObj = null;
+function transfers() {
+  return queueObj || (queueObj = tx.queue({
+    load: () => { const s = mem('jobs.json'); return Array.isArray(s.list) ? s.list : []; },
+    save: list => { mem('jobs.json').list = list; flush('jobs.json'); },
+    notify: v => send('fm-queue', v),
+    run: async (job, hooks) => {
+      needWriteFor(job);
+      try {
+        return await withFs(getServer(job.sid), async f => {
+          if (job.type === 'copy') {
+            let total = 0;
+            const r = await fsops.transfer(f, 'copy', job.paths, job.dest, job.withSubs, { progress: p => { if (!total) hooks.total(total = p.total); hooks.file(p.file); hooks.bytes(p.done - job.done); }, cancelled: hooks.cancelled });
+            return { cancelled: r.cancelled };
+          }
+          if (job.type === 'upload') { const { src, picks } = await tx.localPicks(job.local, job.dest); await tx.send(src, f, picks, job, hooks); }
+          else {
+            const picks = [];
+            for (const p of job.paths) picks.push({ from: p, to: p.split('/').pop(), e: await fsops.picked(f, p) });
+            await tx.send(f, tx.pc(job.localDir), picks, job, hooks);
+          }
+        });
+      } finally { if (job.type !== 'download') stale.add(job.sid); }
+    }
+  }));
+}
+const needWriteFor = job => { if (job.type !== 'download') needWrite(job.sid); };
+// a direct change must not pull the floor out from under a queued or running transfer
+function freeOf(sid, touched) {
+  for (const j of transfers().pending(sid)) {
+    const used = j.type === 'upload' ? j.local.map(p => (j.dest ? j.dest + '/' : '') + path.basename(p))
+      : j.type === 'copy' ? [...j.paths, ...j.paths.map(p => (j.dest ? j.dest + '/' : '') + p.split('/').pop())] : j.paths;
+    if (touched.some(t => used.some(u => overlaps(t, u)))) throw new Error('A transfer is using that item. Wait for it, or stop it first.');
+  }
+}
 async function change(sid, label, run) {
   needWrite(sid);
   if (fmJob) throw new Error('Wait until the current file operation is finished');
-  const job = fmJob = { label, stop: false, progress: null };
-  try { return await withFs(getServer(sid), f => run(f, job)); }
-  finally { fmJob = null; stale.add(sid); send('fm-progress', null); }       // the next look at the library reads the server again
+  fmJob = label;
+  try { return await withFs(getServer(sid), f => run(f)); }
+  finally { fmJob = null; stale.add(sid); }       // the next look at the library reads the server again
 }
 const rels = paths => (Array.isArray(paths) ? paths : []).map(p => segs(p).join('/'));
 H('fm:list', 'admin', (sid, dir) => withFs(getServer(sid), f => fsops.list(f, segs(dir).join('/'))));
@@ -579,29 +620,62 @@ H('fm:inspect', 'admin', (sid, paths, withSubs) => withFs(getServer(sid), async 
 }));
 H('fm:mkdir', 'admin', (sid, dir, name) => change(sid, 'New folder', f => fsops.mkdir(f, segs(dir).join('/'), name)));
 H('fm:rename', 'admin', (sid, p, name, withSubs) => change(sid, 'Renaming', async f => {
+  freeOf(sid, [segs(p).join('/')]);
   const moves = await fsops.rename(f, segs(p).join('/'), name, !!withSubs);
   movedFiles(sid, moves); return moves.length;
 }));
 H('fm:transfer', 'admin', (sid, op, paths, dest, withSubs) => {
-  if (op !== 'move' && op !== 'copy') throw new Error('Unknown operation');
-  return change(sid, op === 'move' ? 'Moving' : 'Copying', async (f, job) => {
-    const r = await fsops.transfer(f, op, rels(paths), segs(dest).join('/'), !!withSubs, { progress: p => { job.progress = { label: job.label, ...p }; send('fm-progress', job.progress); }, cancelled: () => job.stop });
-    if (op === 'move') movedFiles(sid, r.done);
-    return { count: r.done.length, links: r.links, cancelled: r.cancelled };
+  if (op === 'move') return change(sid, 'Moving', async f => {
+    freeOf(sid, rels(paths));
+    const r = await fsops.transfer(f, 'move', rels(paths), segs(dest).join('/'), !!withSubs);
+    movedFiles(sid, r.done);
+    return { count: r.done.length, links: r.links };
   });
+  if (op !== 'copy') throw new Error('Unknown operation');
+  needWrite(sid);
+  const p = rels(paths);
+  return { queued: transfers().add({ sid, type: 'copy', paths: p, dest: segs(dest).join('/'), withSubs: !!withSubs, title: 'Copy ' + (p.length === 1 ? p[0].split('/').pop() : p.length + ' items') }) };
+});
+// a removed, unfinished upload or download must not leave hidden half-files behind
+async function dropPartials(job) {
+  if (job.status === 'done' || !job.sources) return;
+  const clean = async f => { for (const to of Object.keys(job.sources)) if (await f.stat(to + fsops.PART)) await f.removeFile(to + fsops.PART); };
+  try { if (job.type === 'download') await clean(tx.pc(job.localDir)); else await withFs(getServer(job.sid), clean); } catch { /* server away: the .nnespart file stays, hidden */ }
+}
+H('fm:pick', 'admin', async kind => {
+  const r = await dialog.showOpenDialog(win, kind === 'folder' ? { title: 'Upload folders', properties: ['openDirectory', 'multiSelections'] }
+    : { title: 'Upload videos and subtitles', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Videos and subtitles', extensions: ['mkv', 'mp4', 'avi', 'm4v', 'mov', 'wmv', 'ts', 'webm', 'srt', 'sub', 'ass', 'ssa', 'vtt'] }] });
+  return r.canceled ? [] : r.filePaths;
+});
+H('fm:upload', 'admin', async (sid, local, dest) => {
+  needWrite(sid);
+  const list = (Array.isArray(local) ? local : []).map(String).filter(Boolean), to = segs(dest).join('/');
+  await tx.localPicks(list, to);        // refuse the wrong kind of file at once
+  return transfers().add({ sid, type: 'upload', local: list, dest: to, title: 'Upload ' + (list.length === 1 ? path.basename(list[0]) : list.length + ' items') });
+});
+H('fm:download', 'admin', async (sid, paths, withSubs) => {
+  const r = await dialog.showOpenDialog(win, { title: 'Download to', properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled) return null;
+  const p = await withFs(getServer(sid), async f => (await fsops.inspect(f, rels(paths), !!withSubs)).paths);
+  return transfers().add({ sid, type: 'download', paths: p, localDir: r.filePaths[0], title: 'Download ' + (p.length === 1 ? p[0].split('/').pop() : p.length + ' items') });
+});
+H('fm:queue', 'admin', () => transfers().view());
+H('fm:job', 'admin', async (act, id) => {
+  if (act === 'clear') transfers().clear();
+  else if (act === 'stop' || act === 'resume') transfers()[act](id);
+  else if (act === 'remove') await dropPartials(transfers().remove(id));
+  return transfers().view();
 });
 // deleting needs the ticket of the list the person was just shown
 H('fm:delete', 'admin', (sid, ticket, permanent) => {
   const t = deleteTickets.get(ticket);
   if (!t || t.sid !== sid) throw new Error('Select the items and press Delete again');
   deleteTickets.delete(ticket);
-  return change(sid, 'Deleting', async f => (permanent ? await fsops.remove(f, t.paths) : await fsops.trash(f, t.paths, session.name)).length);
+  return change(sid, 'Deleting', async f => { freeOf(sid, t.paths); return (permanent ? await fsops.remove(f, t.paths) : await fsops.trash(f, t.paths, session.name)).length; });
 });
 H('fm:bin', 'admin', sid => withFs(getServer(sid), f => fsops.binList(f)));
 H('fm:restore', 'admin', (sid, id, n) => change(sid, 'Restoring', f => fsops.restore(f, id, n)));
 H('fm:purge', 'admin', (sid, id, n) => change(sid, 'Deleting', f => fsops.purge(f, id, n)));
-H('fm:cancel', 'admin', () => { if (fmJob) fmJob.stop = true; return true; });
-H('fm:busy', 'admin', () => (fmJob ? fmJob.progress || { label: fmJob.label } : null));
 
 /* ---------- Play ---------- */
 // Direct NFS: NNES reads the file itself and serves it to the player on 127.0.0.1 (see stream.js), so neither a Windows NFS client
@@ -830,7 +904,7 @@ app.whenReady().then(() => {
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   if (win.on) win.on('close', e => {       // closing now would cut a copy or move in half
-    if (fmJob && dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep NNES open', 'Close anyway'], defaultId: 0, cancelId: 0, message: 'A file operation is still running.', detail: 'Closing now stops it. A half-copied file stays hidden on the server.' }) === 0) e.preventDefault();
+    if ((fmJob || (queueObj && queueObj.running())) && dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep NNES open', 'Close anyway'], defaultId: 0, cancelId: 0, message: 'A file operation is still running.', detail: 'Closing now stops it. Uploads and downloads can be resumed later from the Files tab.' }) === 0) e.preventDefault();
   });
   updates.startup();
 });

@@ -327,6 +327,8 @@ main{padding-top:0}.bar{margin-top:0}
 .fi{display:inline-block;min-width:30px;margin-right:8px;padding:0 3px;font-size:9px;font-weight:700;text-align:center;border:1px solid currentColor}
 .fi.d{color:var(--glow)}.fi.v{color:var(--lava)}.fi.s{color:var(--ok)}
 .fm .lnk{font:inherit;color:var(--text);background:none;border:0;padding:0;cursor:pointer;text-align:left}.fm .lnk:hover{color:var(--glow);text-decoration:underline}
+.fm.drop{outline:3px dashed var(--lava);outline-offset:-8px}
+.fmq{margin-top:14px}.fmq[hidden]{display:none}.fmjob small{color:var(--mut)}.fmjob.error small{color:var(--bad)}
 .fmjob{display:flex;gap:12px;align-items:center;padding:8px 12px;margin:8px 0;background:var(--field);border:2px solid var(--line);font-size:12px}.fmjob .grow{flex:1;min-width:0;overflow-wrap:anywhere}
 .fmprog{height:8px;margin-top:6px;border:2px solid var(--line)}.fmprog i{display:block;height:100%;background:var(--prim)}
 

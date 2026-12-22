@@ -1,5 +1,5 @@
 /* File Manager tab (admins). Uses the helpers of app.js at run time. Only folders, videos and subtitles are listed. */
-const FM = { sid: null, dir: '', data: null, sel: new Set(), anchor: null, job: null, busy: false, loading: false };
+const FM = { sid: null, dir: '', data: null, sel: new Set(), anchor: null, queue: [], seen: new Set(), busy: false, loading: false };
 const fmJoin = (d, n) => (d ? d + '/' + n : n);
 const fmPath = n => fmJoin(FM.dir, n);
 const fmPicked = () => [...FM.sel].map(fmPath);
@@ -19,16 +19,21 @@ async function fmLoad(dir) {
 function filesView() {
   const v = $('#view');
   if (!S.servers.length) { v.innerHTML = '<div class="panel empty"><b>No server yet</b>Open Settings and add your NFS server.</div>'; return; }
-  v.innerHTML = '<section class="panel fm" id="fm"></section>';
+  v.innerHTML = '<section class="panel fm" id="fm"></section><section class="panel fmq" id="fmq" hidden></section>';
   const el = $('#fm');
   el.onclick = fmClick;
+  $('#fmq').onclick = e => { const b = e.target.closest('[data-job]'); if (b) api.files.job(b.dataset.job, b.dataset.id).then(fmQueue, err => toast(err.message, true)); };
+  // drop files from Windows Explorer anywhere on the list to upload them into the open folder
+  el.ondragover = e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); el.classList.add('drop'); } };
+  el.ondragleave = e => { if (!el.contains(e.relatedTarget)) el.classList.remove('drop'); };
+  el.ondrop = e => { e.preventDefault(); el.classList.remove('drop'); fmUpload([...e.dataTransfer.files].map(x => api.files.pathOf(x))); };
   if (FM.sid !== S.sid) { FM.sid = S.sid; FM.dir = ''; FM.data = null; }
-  api.files.busy().then(j => { FM.job = j; fmDraw(); }, () => {});
+  api.files.queue().then(fmQueue, () => {});
   fmLoad(FM.dir);
 }
 function fmDraw() {
   const el = $('#fm'); if (!el) return;
-  const d = FM.data, n = FM.sel.size, ro = S.perms && !S.perms.write, idle = !FM.job && !FM.busy && !FM.loading && !ro;
+  const d = FM.data, n = FM.sel.size, ro = S.perms && !S.perms.write, idle = !FM.busy && !FM.loading && !ro;
   const parts = FM.dir ? FM.dir.split('/') : [];
   const crumbs = ['<button data-cd="">Library root</button>', ...parts.map((p, i) => ` / <button data-cd="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</button>`)].join('');
   const b = (act, label, on, cls = '') => `<button class="btn sm ${cls}" data-fm="${act}" ${on ? '' : 'disabled'}>${label}</button>`;
@@ -37,12 +42,10 @@ function fmDraw() {
       <td class="nm"><span class="fi ${e.dir ? 'd' : e.video ? 'v' : 's'}">${e.dir ? 'DIR' : e.video ? 'VID' : 'SUB'}</span>${e.dir ? `<button class="lnk" data-cd="${esc(fmPath(e.name))}">${esc(e.name)}</button>` : esc(e.name)}</td>
       <td class="sz">${e.dir ? '' : e.size < 2 ** 20 ? Math.ceil(e.size / 1024) + ' KB' : fmtSize(e.size)}</td>
       <td class="dt">${e.mtime ? new Date(e.mtime * 1000).toLocaleDateString() : ''}</td></tr>`).join('') : '';
-  const j = FM.job, pct = j && j.total ? Math.min(100, Math.floor(j.done * 100 / j.total)) : null;
-  el.innerHTML = `<div class="fmbar">${b('up', 'Up', !!FM.dir && !FM.loading)}${b('refresh', 'Refresh', !FM.loading)}${b('bin', 'Recycle bin', idle)}<span class="gap"></span>
+  el.innerHTML = `<div class="fmbar">${b('up', 'Up', !!FM.dir && !FM.loading)}${b('refresh', 'Refresh', !FM.loading)}${b('upfiles', 'Upload files', idle && !!d)}${b('upfolder', 'Upload folder', idle && !!d)}${b('download', 'Download', !FM.busy && !FM.loading && n > 0)}${b('bin', 'Recycle bin', idle)}<span class="gap"></span>
       ${b('mkdir', 'New folder', idle && !!d)}${b('rename', 'Rename', idle && n === 1)}${b('copy', 'Copy to...', idle && n > 0)}${b('move', 'Move to...', idle && n > 0)}${b('delete', 'Delete', idle && n > 0, 'danger')}</div>
     <div class="crumbs">${crumbs}</div>
     ${ro ? '<p class="warn">This server is read-only for this PC, so files cannot be changed.</p>' : ''}
-    ${j ? `<div class="fmjob"><div class="grow"><b>${esc(j.label)}</b> ${j.file ? esc(j.file) : ''}${pct != null ? ` &middot; ${pct}% of ${fmtSize(j.total)}` : ''}<div class="fmprog"><i style="width:${pct != null ? pct : 100}%"></i></div></div>${j.label === 'Copying' ? '<button class="btn sm" data-fm="cancel">Stop</button>' : ''}</div>` : ''}
     ${FM.loading ? '<div class="empty">Reading the folder...</div>' : FM.error ? `<div class="empty"><b>Cannot read this server</b>${esc(FM.error)}</div>`
       : d && d.entries.length ? `<table class="fmt"><thead><tr><th class="ck"><input type="checkbox" data-all ${n && n === d.entries.length ? 'checked' : ''} aria-label="Select all"></th><th>Name</th><th>Size</th><th>Changed</th></tr></thead><tbody>${rows}</tbody></table>`
       : '<div class="empty">No folders, videos or subtitles here.</div>'}
@@ -51,7 +54,7 @@ function fmDraw() {
 function fmClick(e) {
   const cd = e.target.closest('[data-cd]'); if (cd) return fmLoad(cd.dataset.cd);
   const act = e.target.closest('[data-fm]');
-  if (act) return ({ up: () => fmLoad(FM.dir.includes('/') ? FM.dir.slice(0, FM.dir.lastIndexOf('/')) : ''), refresh: () => fmLoad(FM.dir), mkdir: fmMkdir, rename: fmRename, copy: () => fmPick('copy'), move: () => fmPick('move'), delete: fmDelete, bin: fmBin, cancel: () => api.files.cancel() })[act.dataset.fm]();
+  if (act) return ({ up: () => fmLoad(FM.dir.includes('/') ? FM.dir.slice(0, FM.dir.lastIndexOf('/')) : ''), refresh: () => fmLoad(FM.dir), mkdir: fmMkdir, rename: fmRename, copy: () => fmPick('copy'), move: () => fmPick('move'), delete: fmDelete, bin: fmBin, upfiles: () => api.files.pick('files').then(fmUpload), upfolder: () => api.files.pick('folder').then(fmUpload), download: fmDownload })[act.dataset.fm]();
   if (e.target.closest('[data-all]')) { FM.sel = new Set(e.target.checked ? FM.data.entries.map(x => x.name) : []); return fmDraw(); }
   const tr = e.target.closest('tr[data-n]'); if (!tr) return;
   const names = FM.data.entries.map(x => x.name), name = tr.dataset.n;
@@ -72,7 +75,7 @@ async function fmRun(fn, message) {
   FM.busy = true; fmDraw();
   try { const r = await fn(); const m = message(r); if (m) toast(m); }
   catch (err) { toast(err.message, true); }
-  finally { FM.busy = false; FM.job = null; S.stale = true; fmLoad(FM.dir); }
+  finally { FM.busy = false; S.stale = true; fmLoad(FM.dir); }
 }
 const fmSubsBox = (label) => `<label class="inl"><input type="checkbox" name="subs" checked> ${label}</label>`;
 function fmMkdir() {
@@ -114,7 +117,7 @@ function fmPick(op) {
     if (e.target.closest('[data-do]')) return M.close();
     const go_ = e.target.closest('[data-go]'); if (!go_) return;
     M.close();
-    fmRun(() => api.files.transfer(S.sid, op, paths, go_.dataset.go, withSubs && hasVideo), r => (r.cancelled ? `Stopped. ${r.count} item(s) were copied completely.` : `${op === 'move' ? 'Moved' : 'Copied'} ${r.count} item(s)`) + (r.links ? `. ${r.links} link(s) were skipped.` : ''));
+    fmRun(() => api.files.transfer(S.sid, op, paths, go_.dataset.go, withSubs && hasVideo), r => (r.queued ? 'Added to the transfer queue' : `Moved ${r.count} item(s)`));
   });
   show(FM.dir);
 }
@@ -178,4 +181,30 @@ function fmBin() {
   });
   show();
 }
-function fmProgress(j) { FM.job = j; if (S.view === 'files') fmDraw(); }
+function fmUpload(paths) {
+  paths = (paths || []).filter(Boolean);
+  if (!paths.length || S.view !== 'files' || !FM.data) return;
+  api.files.upload(S.sid, paths, FM.dir).then(() => toast('Added to the transfer queue'), err => toast(err.message, true));
+}
+function fmDownload() {
+  const hasVideo = [...FM.sel].some(fmIsVideo);
+  api.files.download(S.sid, fmPicked(), hasVideo).then(id => id && toast('Added to the transfer queue' + (hasVideo ? ', with subtitles' : '')), err => toast(err.message, true));
+}
+const fmTime = s => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : s >= 60 ? `${Math.ceil(s / 60)} min` : `${Math.ceil(s)} s`);
+function fmQueue(list) {
+  FM.queue = list || [];
+  // a finished transfer changes the folder (and the library)
+  let fresh = false;
+  for (const j of FM.queue) if (j.status === 'done' && !FM.seen.has(j.id)) { FM.seen.add(j.id); if (j.type !== 'download') fresh = true; }
+  if (fresh) { S.stale = true; if (S.view === 'files' && !FM.loading && !FM.sel.size) fmLoad(FM.dir); }
+  const el = $('#fmq'); if (!el) return;
+  el.hidden = !FM.queue.length;
+  const btn = (act, id, label) => `<button class="btn sm" data-job="${act}" data-id="${esc(id)}">${label}</button>`;
+  el.innerHTML = `<div class="fmbar"><b>Transfers</b><span class="gap"></span>${FM.queue.some(j => j.status === 'done') ? btn('clear', '', 'Clear finished') : ''}</div>` + FM.queue.map(j => {
+    const pct = j.status === 'done' ? 100 : j.total ? Math.min(100, Math.floor(j.done * 100 / j.total)) : 0;
+    const state = j.status === 'running' ? `${pct}% of ${fmtSize(j.total)}${j.speed ? ` &middot; ${fmtSize(j.speed)}/s &middot; ${fmTime((j.total - j.done) / j.speed)} left` : ''}`
+      : { queued: 'Waiting', done: 'Finished', stopped: 'Stopped', error: 'Failed: ' + esc(j.error || '') }[j.status];
+    return `<div class="fmjob ${j.status}"><div class="grow"><b>${esc(j.title)}</b> <small>${state}${j.status === 'running' && j.file ? ' &middot; ' + esc(j.file) : ''}</small><div class="fmprog"><i style="width:${pct}%"></i></div></div>
+      ${j.status === 'running' || j.status === 'queued' ? btn('stop', j.id, 'Stop') : j.status === 'done' ? '' : btn('resume', j.id, j.type === 'copy' ? 'Start again' : 'Resume')}${j.status === 'running' ? '' : btn('remove', j.id, 'Remove')}</div>`;
+  }).join('');
+}

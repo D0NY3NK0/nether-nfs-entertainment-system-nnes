@@ -44,6 +44,14 @@ The **Files** tab shows folders, videos and subtitles of the library root: New f
 - Copying over NFS streams the data through your PC (NFSv3 cannot copy inside the server), so large files take a while. Progress is shown and the copy
   can be stopped. It is written to a hidden `.nnespart` name and renamed only when complete.
 
+### Upload, download and transfers (v1.16)
+- **Upload files / Upload folder**, or drag from Windows Explorer onto the list: goes into the open folder. **Download** saves the selection (with subtitles) to a folder on the PC.
+- Copies, uploads and downloads run one at a time in the Transfers list, with speed and time left. Nothing is overwritten.
+- A stopped or dropped upload or download can be **resumed**, also after restarting NNES. A copy starts again from the beginning.
+- Each file is written as `.nnespart` and renamed when complete. In a folder upload, the files finished before a stop stay there.
+- Remove an unfinished transfer to delete its half-written file.
+
+
 ## Themes
 Nether, Overworld (light), End, Warden. Pick them in Settings (read-only users see just this Appearance panel).
 

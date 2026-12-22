@@ -230,6 +230,32 @@ class Nfs {
     if (c.bool()) c.skip(24);
     postOp(c); same(Buffer.from(c.fixed(8)));
   }
+  // open a file for writing at any offset, creating it if needed (used by upload and resume)
+  async openWriter(dirFh, name, mode) {
+    let fh;
+    try { fh = (await this.lookup(dirFh, name)).fh; }
+    catch (e) {
+      if (e.nfs !== 2) throw e;
+      const r = await this.call(8, new W().opaque(dirFh).string(name).u32(1).u32(1).u32(mode).u32(0).u32(0).u32(0).u32(0).u32(0));
+      fh = r.bool() ? Buffer.from(r.opaque()) : (await this.lookup(dirFh, name)).fh;
+    }
+    let verf = null;
+    const same = v => { if (verf && !verf.equals(v)) throw new Error('The server restarted during the transfer. Press Resume.'); verf = v; };
+    const writeAt = async (off, data) => {
+      while (data.length) {
+        const a = await this.call(7, new W().opaque(fh).u64(off).u32(data.length).u32(0).opaque(data));
+        if (a.bool()) a.skip(24);
+        postOp(a);
+        const n = a.u32(); a.u32(); same(Buffer.from(a.fixed(8)));
+        if (!n) throw new Error('The server accepted no data');
+        data = data.subarray(n); off += n;
+      }
+    };
+    return {
+      write: async (off, block) => { const jobs = []; for (let p = 0; p < block.length; p += 32768) jobs.push(writeAt(off + p, block.subarray(p, p + 32768))); await Promise.all(jobs); },
+      commit: async () => { const c = await this.call(21, new W().opaque(fh).u64(0).u32(0)); if (c.bool()) c.skip(24); postOp(c); same(Buffer.from(c.fixed(8))); }
+    };
+  }
   async attrs(fh) { const r = await this.call(1, new W().opaque(fh)); return fattr(r); }
   async rename(fromDir, fromName, toDir, toName) { await this.call(14, new W().opaque(fromDir).string(fromName).opaque(toDir).string(toName)); }
   async remove(dir, name) { await this.call(12, new W().opaque(dir).string(name)); }

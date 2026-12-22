@@ -818,7 +818,9 @@ api.onMetaQuota(q => { const was = S.quota && S.quota.state; S.quota = { ...S.qu
 api.onMetaProgress(p => { if (p.sid !== S.sid) return; S.act.meta = !p.paused && p.done < p.total ? p : null; renderAct(); if (!S.act.meta) later(); });
 api.onProbe(d => { if (d.sid !== S.sid) return; const it = S.items.find(i => i.id === d.id); if (it && d.info) Object.assign(it, d.info); later(); });
 api.onUpdate(renderUpdate);
-api.onFiles(fmProgress);
+api.onFiles(fmQueue);
+// a file dropped outside the upload area must not open in the window
+for (const ev of ['dragover', 'drop']) window.addEventListener(ev, e => e.preventDefault());
 api.onProbeProgress(p => { if (p.sid !== S.sid) return; S.act.probe = p.done < p.total ? p : null; renderAct(); });
 api.onMetaError(m => { S.act.meta = null; renderAct(); toast('Metadata: ' + m, true); });
 api.onProbeError(m => { S.act.probe = null; renderAct(); toast('Media info: ' + m, true); });

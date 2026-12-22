@@ -234,4 +234,4 @@ async function purge(f, id, n) {
   await tidy(f, x.id);
 }
 
-module.exports = { trash, binList, restore, purge, TRASH, list, inspect, mkdir, rename, transfer, remove, companions, visible, okName, PART };
+module.exports = { hiddenName, picked, trash, binList, restore, purge, TRASH, list, inspect, mkdir, rename, transfer, remove, companions, visible, okName, PART };
