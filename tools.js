@@ -64,4 +64,21 @@ async function installMediaInfo(destDir, log = () => {}) {
   throw new Error('Could not download MediaInfo (' + (lastErr ? lastErr.message : 'no version found') + '). Download "MediaInfo CLI" for Windows from mediaarea.net and put MediaInfo.exe in the folder given in Settings.');
 }
 
-module.exports = { installMediaInfo, extractZip, findFile };
+/* FFmpeg (LGPL build, BtbN) for EAC3 conversion and aria2 (GPL) for torrents: downloaded only when the user asks. */
+const EXTRA = {
+  ffmpeg: { url: 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip', files: ['ffmpeg.exe', 'ffprobe.exe'] },
+  aria2: { url: 'https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip', files: ['aria2c.exe'] }
+};
+async function installExtra(name, destDir) {
+  const x = EXTRA[name];
+  if (!x) throw new Error('Unknown tool');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nnes-dl-')), zip = path.join(tmp, 'a.zip');
+  try {
+    fs.writeFileSync(zip, await get(x.url));
+    await extractZip(zip, path.join(tmp, 'x'));
+    fs.mkdirSync(destDir, { recursive: true });
+    for (const f of x.files) { const p = findFile(path.join(tmp, 'x'), f); if (!p) throw new Error(f + ' not found in the download'); fs.copyFileSync(p, path.join(destDir, f)); }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+module.exports = { installExtra, installMediaInfo, extractZip, findFile };

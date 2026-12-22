@@ -570,7 +570,62 @@ function movedFiles(sid, pairs) {
   }
   flush('probe.json');
 }
-const tx = require('./transfers.js');
+const tx = require('./transfers.js'), conv = require('./convert.js');
+const toolDir = name => path.join(app.getPath('userData'), 'tools', name);
+const jobDir = key => path.join(app.getPath('userData'), 'work', key);
+// downloaded by NNES, or set through the environment (development and tests)
+function extraTool(name, exe, env) {
+  if (process.env[env]) return process.env[env];
+  const p = path.join(toolDir(name), exe);
+  return fs.existsSync(p) ? p : null;
+}
+const ffTools = () => { const ffmpeg = extraTool('ffmpeg', 'ffmpeg.exe', 'NNES_FFMPEG'), ffprobe = extraTool('ffmpeg', 'ffprobe.exe', 'NNES_FFPROBE'); return ffmpeg && ffprobe ? { ffmpeg, ffprobe } : null; };
+const rmDir = d => fs.promises.rm(d, { recursive: true, force: true }).catch(() => {});
+
+// download, convert on this PC, upload beside the original (or in its place, original to the Recycle bin)
+async function convertJob(f, job, hooks) {
+  const tools = ffTools();
+  if (!tools) throw new Error('FFmpeg is not installed');
+  const src = job.paths[0], at = src.includes('/') ? src.slice(0, src.lastIndexOf('/')) : '', name = src.split('/').pop();
+  const stem = name.replace(/\.[^.]+$/, ''), made = stem + ' [EAC3].mkv', madeAt = journal.join(at, made), dir = jobDir(job.work);
+  const e = await fsops.picked(f, src);
+  fs.mkdirSync(path.join(dir, 'in'), { recursive: true }); fs.mkdirSync(path.join(dir, 'out'), { recursive: true });
+  if (!job.uploading) {
+    if (await f.exists(madeAt)) throw new Error('"' + made + '" already exists');
+    const free = await tx.pc(dir).free().catch(() => null);
+    if (free != null && free < e.size * 2.1) throw new Error('Not enough free space on this PC: converting needs about twice the size of the file');
+    hooks.stage('Downloading', e.size);
+    job.down = job.down || { sources: {} };
+    await tx.send(f, tx.pc(path.join(dir, 'in')), [{ from: src, to: name, e }], job.down, { ...hooks, file: () => {} });
+    hooks.stage('Converting', 1000);
+    await conv.toEac3(tools, path.join(dir, 'in', name), path.join(dir, 'out', made), { cancelled: hooks.cancelled, at: x => hooks.at(Math.round(x * 1000)) });
+    job.uploading = true; hooks.save();
+  }
+  const out = tx.pc(path.join(dir, 'out')), m = await out.stat(made);
+  if (!m) { job.uploading = false; throw new Error('The converted file is gone. Press Resume to convert again.'); }
+  hooks.stage('Uploading', m.size);
+  await tx.send(out, f, [{ from: made, to: madeAt, e: m }], job, { ...hooks, file: () => {} });
+  let text = `Converted ${name} to EAC3 as ${made}`;
+  if (job.replace) {
+    const binned = await fsops.trash(f, [src], session ? session.name : '');
+    const final = journal.join(at, stem + '.mkv');
+    await f.rename(madeAt, final);
+    text = `Converted ${name} to EAC3 (original is in the Recycle bin)`;
+    await note(f, 'recycle', 'Original moved to Recycle bin: ' + src, { bin: binned.binId });
+  }
+  await note(f, 'convert', text);
+  await rmDir(dir);
+}
+async function torrentJob(job, hooks) {
+  const aria = extraTool('aria2', 'aria2c.exe', 'NNES_ARIA2');
+  if (!aria) throw new Error('aria2 is not installed');
+  const dir = jobDir(job.work);
+  hooks.stage('Downloading torrent', 0);
+  await conv.fetchTorrent(aria, job.link, dir, { cancelled: hooks.cancelled, got: (a, b) => hooks.at(a, b) });
+  const found = conv.keepMedia(dir);
+  if (!found.length) { await rmDir(dir); throw new Error('The torrent had no video or subtitle files'); }
+  transfers().add({ sid: job.sid, type: 'upload', local: found, dest: job.dest, cleanup: job.work, title: 'Upload ' + job.title.replace(/^Torrent /, '') });
+}
 let fmJob = null;          // one direct change at a time; long transfers go through the queue
 const deleteTickets = new Map();
 const overlaps = (a, b) => !a || !b || a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
@@ -582,15 +637,17 @@ function transfers() {
     notify: v => send('fm-queue', v),
     run: async (job, hooks) => {
       needWriteFor(job);
+      if (job.type === 'torrent') return torrentJob(job, hooks);
       try {
         return await withFs(getServer(job.sid), async f => {
+          if (job.type === 'convert') return convertJob(f, job, hooks);
           if (job.type === 'copy') {
             let total = 0;
             const r = await fsops.transfer(f, 'copy', job.paths, job.dest, job.withSubs, { progress: p => { if (!total) hooks.total(total = p.total); hooks.file(p.file); hooks.bytes(p.done - job.done); }, cancelled: hooks.cancelled });
             if (r.done.length) await note(f, 'copy', `Copied ${short(job.paths)} to ${job.dest || 'library root'}`);
             return { cancelled: r.cancelled };
           }
-          if (job.type === 'upload') { const { src, picks } = await tx.localPicks(job.local, job.dest); await tx.send(src, f, picks, job, hooks); await note(f, 'upload', `Uploaded ${short(job.local.map(p => path.basename(p)))} to ${job.dest || 'library root'}`); }
+          if (job.type === 'upload') { const { src, picks } = await tx.localPicks(job.local, job.dest); await tx.send(src, f, picks, job, hooks); if (job.cleanup) await rmDir(jobDir(job.cleanup)); await note(f, 'upload', `Uploaded ${short(job.local.map(p => path.basename(p)))} to ${job.dest || 'library root'}`); }
           else {
             const picks = [];
             for (const p of job.paths) picks.push({ from: p, to: p.split('/').pop(), e: await fsops.picked(f, p) });
@@ -606,7 +663,7 @@ const needWriteFor = job => { if (job.type !== 'download') needWrite(job.sid); }
 // a direct change must not pull the floor out from under a queued or running transfer
 function freeOf(sid, touched) {
   for (const j of transfers().pending(sid)) {
-    const used = j.type === 'upload' ? j.local.map(p => (j.dest ? j.dest + '/' : '') + path.basename(p))
+    const used = j.type === 'torrent' ? [] : j.type === 'upload' ? j.local.map(p => (j.dest ? j.dest + '/' : '') + path.basename(p))
       : j.type === 'copy' ? [...j.paths, ...j.paths.map(p => (j.dest ? j.dest + '/' : '') + p.split('/').pop())] : j.paths;
     if (touched.some(t => used.some(u => overlaps(t, u)))) throw new Error('A transfer is using that item. Wait for it, or stop it first.');
   }
@@ -653,7 +710,9 @@ H('fm:transfer', 'admin', (sid, op, paths, dest, withSubs) => {
 });
 // a removed, unfinished upload or download must not leave hidden half-files behind
 async function dropPartials(job) {
-  if (job.status === 'done' || !job.sources) return;
+  if (job.status === 'done') return;
+  if (job.work || job.cleanup) await rmDir(jobDir(job.work || job.cleanup));
+  if (!job.sources) return;
   const clean = async f => { for (const to of Object.keys(job.sources)) if (await f.stat(to + fsops.PART)) await f.removeFile(to + fsops.PART); };
   try { if (job.type === 'download') await clean(tx.pc(job.localDir)); else await withFs(getServer(job.sid), clean); } catch { /* server away: the .nnespart file stays, hidden */ }
 }
@@ -673,6 +732,29 @@ H('fm:download', 'admin', async (sid, paths, withSubs) => {
   if (r.canceled) return null;
   const p = await withFs(getServer(sid), async f => (await fsops.inspect(f, rels(paths), !!withSubs)).paths);
   return transfers().add({ sid, type: 'download', paths: p, localDir: r.filePaths[0], title: 'Download ' + (p.length === 1 ? p[0].split('/').pop() : p.length + ' items') });
+});
+H('fm:tools', 'admin', () => ({ ffmpeg: !!ffTools(), aria2: !!extraTool('aria2', 'aria2c.exe', 'NNES_ARIA2') }));
+H('fm:getTool', 'admin', async name => { await tools.installExtra(name, toolDir(name)); return true; });
+H('fm:convert', 'admin', async (sid, paths, replace) => {
+  needWrite(sid);
+  if (!ffTools()) throw new Error('FFmpeg is not installed');
+  const list = rels(paths).filter(p => sc.VID.test(p));
+  if (!list.length) throw new Error('Select at least one video');
+  await withFs(getServer(sid), async f => { for (const p of list) await fsops.picked(f, p); });
+  for (const p of list) transfers().add({ sid, type: 'convert', paths: [p], replace: !!replace, work: crypto.randomBytes(8).toString('hex'), title: 'Convert ' + p.split('/').pop() });
+  return list.length;
+});
+H('fm:pickTorrent', 'admin', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose a torrent file', properties: ['openFile'], filters: [{ name: 'Torrent', extensions: ['torrent'] }] });
+  return r.canceled ? null : r.filePaths[0];
+});
+H('fm:torrent', 'admin', (sid, text, dest) => {
+  needWrite(sid);
+  if (!extraTool('aria2', 'aria2c.exe', 'NNES_ARIA2')) throw new Error('aria2 is not installed');
+  const s = conv.source(text), work = crypto.randomBytes(8).toString('hex');
+  let link = s.link;
+  if (!/^magnet:/i.test(link)) { const keep = jobDir(work + '.torrent'); fs.mkdirSync(path.dirname(keep), { recursive: true }); fs.copyFileSync(link, keep); link = keep; }     // the original may be moved away
+  return transfers().add({ sid, type: 'torrent', link, dest: segs(dest).join('/'), work, title: 'Torrent ' + s.name });
 });
 H('fm:queue', 'admin', () => transfers().view());
 H('fm:job', 'admin', async (act, id) => {

@@ -42,8 +42,11 @@ function fmDraw() {
       <td class="nm"><span class="fi ${e.dir ? 'd' : e.video ? 'v' : 's'}">${e.dir ? 'DIR' : e.video ? 'VID' : 'SUB'}</span>${e.dir ? `<button class="lnk" data-cd="${esc(fmPath(e.name))}">${esc(e.name)}</button>` : esc(e.name)}</td>
       <td class="sz">${e.dir ? '' : e.size < 2 ** 20 ? Math.ceil(e.size / 1024) + ' KB' : fmtSize(e.size)}</td>
       <td class="dt">${e.mtime ? new Date(e.mtime * 1000).toLocaleDateString() : ''}</td></tr>`).join('') : '';
-  el.innerHTML = `<div class="fmbar">${b('up', 'Up', !!FM.dir && !FM.loading)}${b('refresh', 'Refresh', !FM.loading)}${b('upfiles', 'Upload files', idle && !!d)}${b('upfolder', 'Upload folder', idle && !!d)}${b('download', 'Download', !FM.busy && !FM.loading && n > 0)}${b('bin', 'Recycle bin', idle)}${b('log', 'Activity', idle)}${b('batch', 'Batch rename', idle && !!d)}${b('tidy', 'Tidy up', idle && !!d)}<span class="gap"></span>
-      ${b('mkdir', 'New folder', idle && !!d)}${b('rename', 'Rename', idle && n === 1)}${b('copy', 'Copy to...', idle && n > 0)}${b('move', 'Move to...', idle && n > 0)}${b('delete', 'Delete', idle && n > 0, 'danger')}</div>
+  const sel = idle && n > 0, vid = idle && [...FM.sel].some(fmIsVideo), here = idle && !!d;
+  el.innerHTML = `<div class="fmbar">${b('up', 'Up', !!FM.dir && !FM.loading)}${b('refresh', 'Refresh', !FM.loading)}<span class="gap"></span>
+      ${b('mkdir', 'New folder', here)}${b('rename', 'Rename', idle && n === 1)}${b('copy', 'Copy to...', sel)}${b('move', 'Move to...', sel)}${b('delete', 'Delete', sel, 'danger')}</div>
+    <div class="fmbar">${b('upfiles', 'Upload files', here)}${b('upfolder', 'Upload folder', here)}${b('download', 'Download', !FM.busy && !FM.loading && n > 0)}${b('torrent', 'Torrent', here)}<span class="sep"></span>
+      ${b('convert', 'Convert to EAC3', vid)}${b('batch', 'Batch rename', here)}${b('tidy', 'Tidy up', here)}<span class="gap"></span>${b('log', 'Activity', idle)}${b('bin', 'Recycle bin', idle)}</div>
     <div class="crumbs">${crumbs}</div>
     ${ro ? '<p class="warn">This server is read-only for this PC, so files cannot be changed.</p>' : ''}
     ${FM.loading ? '<div class="empty">Reading the folder...</div>' : FM.error ? `<div class="empty"><b>Cannot read this server</b>${esc(FM.error)}</div>`
@@ -54,7 +57,7 @@ function fmDraw() {
 function fmClick(e) {
   const cd = e.target.closest('[data-cd]'); if (cd) return fmLoad(cd.dataset.cd);
   const act = e.target.closest('[data-fm]');
-  if (act) return ({ up: () => fmLoad(FM.dir.includes('/') ? FM.dir.slice(0, FM.dir.lastIndexOf('/')) : ''), refresh: () => fmLoad(FM.dir), mkdir: fmMkdir, rename: fmRename, copy: () => fmPick('copy'), move: () => fmPick('move'), delete: fmDelete, bin: fmBin, log: fmLog, batch: fmBatch, tidy: fmTidy, upfiles: () => api.files.pick('files').then(fmUpload), upfolder: () => api.files.pick('folder').then(fmUpload), download: fmDownload })[act.dataset.fm]();
+  if (act) return ({ up: () => fmLoad(FM.dir.includes('/') ? FM.dir.slice(0, FM.dir.lastIndexOf('/')) : ''), refresh: () => fmLoad(FM.dir), mkdir: fmMkdir, rename: fmRename, copy: () => fmPick('copy'), move: () => fmPick('move'), delete: fmDelete, bin: fmBin, log: fmLog, batch: fmBatch, tidy: fmTidy, convert: fmConvert, torrent: fmTorrent, upfiles: () => api.files.pick('files').then(fmUpload), upfolder: () => api.files.pick('folder').then(fmUpload), download: fmDownload })[act.dataset.fm]();
   if (e.target.closest('[data-all]')) { FM.sel = new Set(e.target.checked ? FM.data.entries.map(x => x.name) : []); return fmDraw(); }
   const tr = e.target.closest('tr[data-n]'); if (!tr) return;
   const names = FM.data.entries.map(x => x.name), name = tr.dataset.n;
@@ -202,7 +205,7 @@ function fmQueue(list) {
   const btn = (act, id, label) => `<button class="btn sm" data-job="${act}" data-id="${esc(id)}">${label}</button>`;
   el.innerHTML = `<div class="fmbar"><b>Transfers</b><span class="gap"></span>${FM.queue.some(j => j.status === 'done') ? btn('clear', '', 'Clear finished') : ''}</div>` + FM.queue.map(j => {
     const pct = j.status === 'done' ? 100 : j.total ? Math.min(100, Math.floor(j.done * 100 / j.total)) : 0;
-    const state = j.status === 'running' ? `${pct}% of ${fmtSize(j.total)}${j.speed ? ` &middot; ${fmtSize(j.speed)}/s &middot; ${fmTime((j.total - j.done) / j.speed)} left` : ''}`
+    const state = j.status === 'running' && j.file === 'Converting' ? `${pct}%` : j.status === 'running' && !j.total ? 'Looking for peers...' : j.status === 'running' ? `${pct}% of ${fmtSize(j.total)}${j.speed ? ` &middot; ${fmtSize(j.speed)}/s &middot; ${fmTime((j.total - j.done) / j.speed)} left` : ''}`
       : { queued: 'Waiting', done: 'Finished', stopped: 'Stopped', error: 'Failed: ' + esc(j.error || '') }[j.status];
     return `<div class="fmjob ${j.status}"><div class="grow"><b>${esc(j.title)}</b> <small>${state}${j.status === 'running' && j.file ? ' &middot; ' + esc(j.file) : ''}</small><div class="fmprog"><i style="width:${pct}%"></i></div></div>
       ${j.status === 'running' || j.status === 'queued' ? btn('stop', j.id, 'Stop') : j.status === 'done' ? '' : btn('resume', j.id, j.type === 'copy' ? 'Start again' : 'Resume')}${j.status === 'running' ? '' : btn('remove', j.id, 'Remove')}</div>`;
@@ -278,4 +281,44 @@ function fmTidy() {
     M.close(); fmRun(() => api.files.tidyApply(S.sid, dir, pick), r => { if (r.errors.length) toast('Some rows failed: ' + r.errors.join('; '), true); else return 'Done. Undo is under Activity.'; });
   });
   load().catch(err => { toast(err.message, true); M.close(); });
+}
+
+// offers the download of a helper program the first time it is needed
+async function fmNeed(M, key, label, size, then) {
+  const have = await api.files.tools();
+  if (have[key]) return then();
+  M.set(`${head(label + ' needed', false)}<p class="note">NNES uses ${label} for this. It is a separate free program, about ${size}, downloaded once from its official releases on GitHub.</p>
+    <div class="acts"><button class="btn primary" data-get>Download ${label}</button><button class="btn" data-do="close">Cancel</button></div>`);
+  M.dlg.querySelector('[data-do]').onclick = M.close;
+  M.dlg.querySelector('[data-get]').onclick = async e => {
+    e.target.disabled = true; e.target.textContent = 'Downloading...';
+    try { await api.files.getTool(key); then(); } catch (err) { toast(err.message, true); M.close(); }
+  };
+}
+function fmConvert() {
+  const M = openModal(), paths = [...FM.sel].filter(fmIsVideo).map(fmPath);
+  fmNeed(M, 'ffmpeg', 'FFmpeg', '150 MB', () => {
+    M.set(`${head('Convert audio to EAC3', false)}<p class="note">${paths.length} video(s). DTS, TrueHD, FLAC and PCM tracks become EAC3; picture, subtitles and other tracks are copied unchanged.</p>
+      <p class="note">This loses quality: Dolby Atmos and DTS:X effects are dropped, and 7.1 becomes 5.1. Each file is downloaded, converted on this PC and uploaded again.</p>
+      <div><label class="inl"><input type="radio" name="keep" value="keep" checked> Keep the original and add "[EAC3].mkv" next to it</label></div>
+      <div><label class="inl"><input type="radio" name="keep" value="replace"> Replace the original (it goes to the Recycle bin)</label></div>
+      <div class="acts"><button class="btn primary" data-go>Add to queue</button><button class="btn" data-do="close">Cancel</button></div>`);
+    M.dlg.querySelector('[data-do]').onclick = M.close;
+    M.dlg.querySelector('[data-go]').onclick = () => {
+      const replace = M.dlg.querySelector('[name=keep]:checked').value === 'replace'; M.close();
+      api.files.convert(S.sid, paths, replace).then(n => toast(`${n} conversion(s) added to the queue`), err => toast(err.message, true));
+    };
+  }).catch(err => { toast(err.message, true); M.close(); });
+}
+function fmTorrent() {
+  const M = openModal(), dest = FM.dir;
+  fmNeed(M, 'aria2', 'aria2', '3 MB', () => {
+    M.set(`${head('Torrent download', false)}<p class="note">Downloads to this PC, then uploads the videos and subtitles to <b>${esc(dest || 'library root')}</b>. Only download what you have the right to. Others in the swarm can see your IP address.</p>
+      <form><label>Magnet link, or a .torrent file<input name="src" autocomplete="off" placeholder="magnet:?xt=urn:btih:..."></label>
+      <div class="acts"><button class="btn primary">Add to queue</button><button type="button" class="btn" data-file>Choose .torrent file</button><button type="button" class="btn" data-do="close">Cancel</button></div></form>`);
+    const form = M.dlg.querySelector('form');
+    M.dlg.querySelector('[data-do]').onclick = M.close;
+    M.dlg.querySelector('[data-file]').onclick = async () => { const p = await api.files.pickTorrent(); if (p) form.src.value = p; };
+    form.onsubmit = e => { e.preventDefault(); api.files.torrent(S.sid, form.src.value, dest).then(() => { M.close(); toast('Added to the transfer queue'); }, err => toast(err.message, true)); };
+  }).catch(err => { toast(err.message, true); M.close(); });
 }

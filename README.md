@@ -56,6 +56,13 @@ The **Files** tab shows folders, videos and subtitles of the library root: New f
 - **Batch rename** proposes "Title (Year)" for the movies in the open folder; edit or untick rows before applying. Video, subtitles and the movie's own folder change together.
 - **Tidy up** can put loose movies into their own folders, remove empty folders and move folders without a video to the Recycle bin.
 
+### EAC3 conversion and torrents (v1.18)
+Both run on this PC. The helper program is downloaded on first use (FFmpeg LGPL build by BtbN, about 150 MB; aria2, GPL), only when you press Download.
+- **Convert to EAC3:** DTS, TrueHD, FLAC and PCM tracks become EAC3 (640 kbps for multichannel); everything else is copied. Atmos/DTS:X effects are lost and 7.1 becomes 5.1.
+  Keeps the original by default; "Replace" moves it to the Recycle bin. Needs free space on the PC of about twice the file size.
+- **Torrent:** magnet links or `.torrent` files that you provide (no search). Downloads to the PC, then uploads only videos and subtitles; no seeding after completion.
+  Only download what you have the right to. Peers can see your IP address.
+
 
 ## Themes
 Nether, Overworld (light), End, Warden. Pick them in Settings (read-only users see just this Appearance panel).

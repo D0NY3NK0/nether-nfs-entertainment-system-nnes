@@ -104,15 +104,15 @@ async function localPicks(paths, destDir) {
 // One transfer at a time, in order. Jobs are kept on disk, so an unfinished one can be resumed after a restart.
 function queue({ load, save, run, notify }) {
   const jobs = load().map(j => (j.status === 'running' || j.status === 'queued' ? { ...j, status: 'stopped' } : j));
-  let current = null, last = 0;
+  const busy = {}, lane = j => (j.type === 'torrent' ? 'net' : 'files');
+  let last = 0;
   const view = () => jobs.map(j => ({ id: j.id, sid: j.sid, type: j.type, title: j.title, status: j.status, error: j.error, done: j.done || 0, total: j.total || 0, file: j.file, speed: j.speed || 0 }));
   const push = force => { const now = Date.now(); if (force || now - last > 300) { last = now; notify(view()); } };
   const persist = () => save(jobs.map(({ stop, ...j }) => j));
   async function next() {
-    if (current) return;
-    const job = jobs.find(j => j.status === 'queued');
+    const job = jobs.find(j => j.status === 'queued' && !busy[lane(j)]);
     if (!job) return;
-    current = job; job.status = 'running'; job.error = null; job.stop = false; job.done = 0; job.speed = 0; persist(); push(true);
+    busy[lane(job)] = true; job.status = 'running'; job.error = null; job.stop = false; job.done = 0; job.speed = 0; persist(); push(true);
     const marks = [];
     const hooks = {
       save: persist,
@@ -126,11 +126,15 @@ function queue({ load, save, run, notify }) {
         push();
       },
       check: () => { if (job.stop) throw stopped(); },
-      cancelled: () => job.stop
+      cancelled: () => job.stop,
+      // a job with several stages starts its progress again for each
+      stage: (n, total) => { job.file = n; job.done = 0; job.total = total; job.speed = 0; marks.length = 0; push(true); },
+      at: (done, total) => { if (total) job.total = total; hooks.bytes(done - job.done); }
     };
+    setImmediate(next);      // the other lane may be free
     try { const r = await run(job, hooks); job.status = r && r.cancelled ? 'stopped' : 'done'; }
     catch (e) { job.status = e.cancelled ? 'stopped' : 'error'; job.error = e.cancelled ? null : e.message; }
-    job.speed = 0; job.file = null; current = null; persist(); push(true);
+    job.speed = 0; job.file = null; busy[lane(job)] = false; persist(); push(true);
     next();
   }
   const get = id => { const j = jobs.find(x => x.id === id); if (!j) throw new Error('That transfer is no longer listed'); return j; };
@@ -140,7 +144,7 @@ function queue({ load, save, run, notify }) {
     resume: id => { const j = get(id); if (j.status === 'stopped' || j.status === 'error') { j.status = 'queued'; j.error = null; persist(); push(true); next(); } },
     remove: id => { const j = get(id); if (j.status === 'running') throw new Error('Stop it first'); jobs.splice(jobs.indexOf(j), 1); persist(); push(true); return j; },
     clear: () => { for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].status === 'done') jobs.splice(i, 1); persist(); push(true); },
-    view, running: () => !!current,
+    view, running: () => jobs.some(j => j.status === 'running'),
     pending: sid => jobs.filter(j => j.sid === sid && (j.status === 'running' || j.status === 'queued'))
   };
 }
