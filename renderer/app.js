@@ -158,7 +158,7 @@ async function startApp() {
 function shell() {
   $('#root').innerHTML = `<header class="top">
     <div class="brand">${logo(4)}<div><b>NNES</b><small>Nether NFS Entertainment System</small></div></div>
-    <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="cleanup">Cleanup</button><button class="btn" data-v="settings">Settings</button></nav>
+    <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="cleanup">Cleanup</button>${isAdmin() ? '<button class="btn" data-v="files">Files</button>' : ''}<button class="btn" data-v="settings">Settings</button></nav>
     <div class="status"><div class="act" id="act" hidden>${logo(2, true)}<span id="actt"></span><button class="btn sm" id="stop" title="Stop reading and loading">Stop</button></div><button class="btn upd" id="upd" hidden></button><span id="quota"></span><span id="disk"></span><span id="perm"></span></div>
     <div class="srvbox"><select id="srv" aria-label="Server"></select><button class="btn" id="rescan">Rescan</button></div>
     <span class="acct"><span class="who">${esc(S.me.name)}<em>${esc(S.me.role)}</em></span><button class="btn" id="out">Log out</button></span></header><main id="view"></main>`;
@@ -179,6 +179,7 @@ function fillServerSelect() {
 }
 function go(v) {
   S.view = v;
+  if (S.stale && v !== 'files' && v !== 'settings' && S.sid) { S.stale = false; document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === v)); return loadLib(false); }
   document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   render();
 }
@@ -186,6 +187,7 @@ function render() {
   document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
   const v = $('#view'); if (!v) return;
   if (S.view === 'settings') return settingsView();
+  if (S.view === 'files') return isAdmin() ? filesView() : go('home');
   if (!S.servers.length) {
     v.innerHTML = `<div class="panel empty"><b>No server yet</b>${isAdmin() ? 'Open Settings and add your NFS server.' : 'Ask an admin to add a server.'}</div>`; return;
   }
@@ -261,7 +263,7 @@ function cleanupView() {
     <div class="tile"><b>${S.items.filter(lacksSubs).length}</b><span>titles that need subtitles</span></div>
     <div class="tile"><b>${low.length}</b><span>titles below Full HD</span></div>
     <div class="tile"><b>${fmtSize(total)}</b><span>whole library</span></div></div>
-  <p class="note">This report only lists candidates; nothing is changed until you open a title and use its rename, move or delete button.${isAdmin() ? '' : ' Only admins can change files.'}</p>
+  <p class="note">This report only lists candidates; nothing is changed here. To rename, move or delete, open a title and choose Show in Files.${isAdmin() ? '' : ' Only admins can change files.'}</p>
   <section class="panel"><h2>Duplicates <small>${dups.length}</small></h2><p class="note">The same title and year found more than once, for example as 720p and 1080p. The best version is the highest resolution, then the biggest file. Check audio and subtitles before deleting: the smaller copy may be the one with the language you need.</p>
     ${dups.length ? `<table class="cltbl"><thead><tr><th>Title</th><th>Quality</th><th>Audio</th><th>Size</th><th>Subs</th></tr></thead>${(S.cl.more.dups ? dupRows : dupRows.slice(0, 10)).join('')}</table>${dups.length > 10 ? `<button class="btn sm" data-clmore="dups">${S.cl.more.dups ? 'Show less' : 'Show all ' + dups.length}</button>` : ''}` : '<div class="empty">No duplicates found. Nice and tidy.</div>'}</section>
   ${clSection('subs', 'Missing subtitles', 'Biggest first. Titles whose audio is in a language you understand are left out (Settings).', noSub.map(i => clRow(i)),
@@ -636,7 +638,6 @@ function itemMenu(id) {
   const it = S.items.find(i => i.id === id); if (!it) return;
   const M = openModal(), more = { state: '', msg: '' }, loc = it.loc, admin = isAdmin() && loc, w = S.perms ? S.perms.write : true;
   let m = it.meta || {};
-  const canRename = admin && (loc.kind === 'folder' || (it.type === 'movie' && loc.vids === 1));
   const main = () => {
     m = it.meta || {};
     M.set(`${head(it.title + (it.year ? ' (' + it.year + ')' : ''))}
@@ -652,28 +653,9 @@ function itemMenu(id) {
       ${admin ? `<dt>${loc.kind === 'folder' ? 'Folder' : 'File'}</dt><dd>${esc(loc.path)}${loc.kind === 'folder' ? '' : loc.n > 1 ? ' (+' + (loc.n - 1) + ' more)' : ''}</dd>` : ''}</dl>
     <div class="acts"><button class="btn primary" data-do="play">&#9654; Play</button>${m.imdbId ? `<button class="btn" data-do="imdb">Open on IMDb</button>` : ''}</div>
     ${admin ? `<div class="acts tools"><button class="btn" data-do="subs" ${w ? '' : 'disabled'}>Find subtitles</button><button class="btn" data-do="assist">Assist</button>
-      <button class="btn" data-do="rename" ${canRename && w ? '' : 'disabled'}>Rename</button><button class="btn" data-do="move" ${w ? '' : 'disabled'}>Move</button><button class="btn danger push" data-do="delete" ${w ? '' : 'disabled'}>Delete</button></div>
-      <p class="tip">${!w ? 'This server is read-only for this PC, so rename, move and delete are off.' : !canRename ? 'Rename needs the title to be a single file or to have its own folder.' : loc.kind === 'folder' ? 'Rename, move and delete act on the whole folder shown above, on the server.' : 'This title shares its folder with others, so rename, move and delete act only on its own file(s).'}</p>` : ''}
+      <button class="btn" data-do="files">Show in Files</button></div>
+      <p class="tip">To rename, move, copy or delete, use the Files tab.</p>` : ''}
     </div></div>`);
-  };
-  const run = async (fn, msg) => { try { await fn(); toast(msg); M.close(); loadLib(true); } catch (err) { toast(err.message, true); } };
-  const renameView = () => {
-    const folder = loc.kind === 'folder', cur = folder ? baseName(loc.path) : baseName(loc.path).replace(/\.[^.]+$/, '');
-    M.set(`${head('Rename', false)}<p class="note">${folder ? `Renames the folder <b>${esc(cur)}</b> on the server. Files inside keep their names.` : `Renames the file <b>${esc(cur)}</b> and the subtitle files that start with the same name.`}</p>
-      <form class="bar2"><label class="grow">New name<input name="n" value="${esc(cur)}" maxlength="200" autofocus></label><button class="btn primary">Rename</button><button type="button" class="btn" data-do="back">Back</button></form>`);
-    const f = M.dlg.querySelector('form'); f.querySelector('input').select();
-    f.onsubmit = e => { e.preventDefault(); run(() => api.item.rename(S.sid, id, new FormData(f).get('n')), 'Renamed. Reading the library again...'); };
-  };
-  const moveView = async (path = '') => {
-    M.set(`${head('Move to...', false)}<p class="note">Choose the folder ${loc.kind === 'folder' ? `that <b>${esc(baseName(loc.path))}</b> should be moved into` : 'for the file(s)'}. Moving inside one server disk is instant.</p><div class="loading small">${logo(4, true)}<p>Reading folders...</p></div>`);
-    let r; try { r = await api.item.dirs(S.sid, path); } catch (err) { toast(err.message, true); return main(); }
-    const parts = r.path ? r.path.split('/') : [];
-    const crumbs = ['<button data-cd="">Library root</button>', ...parts.map((p, i) => ' / <button data-cd="' + esc(parts.slice(0, i + 1).join('/')) + '">' + esc(p) + '</button>')].join('');
-    const hide = loc.kind === 'folder' ? loc.path : null;
-    const dirs = r.dirs.filter(d => hide === null || (r.path ? r.path + '/' + d : d) !== hide);
-    M.set(`${head('Move to...', false)}<p class="note">Choose the folder ${loc.kind === 'folder' ? `that <b>${esc(baseName(loc.path))}</b> should be moved into` : 'for the file(s)'}.</p>
-      <div class="crumbs">${crumbs}</div><div class="dirs">${dirs.map(d => `<button data-cd="${esc(r.path ? r.path + '/' + d : d)}">${esc(d)}</button>`).join('') || '<small>No sub-folders here</small>'}</div>
-      <div class="acts"><button class="btn primary" data-go="${esc(r.path)}">Move here (${esc(r.path || 'library root')})</button><button class="btn" data-do="back">Back</button></div>`);
   };
   /* ---- subtitle finder: search is free, a download spends one of the day's few downloads ---- */
   let subCur = null;
@@ -745,36 +727,22 @@ function itemMenu(id) {
       <p class="tip">${r.link ? 'The stream link works only on this PC while NNES is open. In VLC, paste it under Media &gt; Open Network Stream; most other players have a similar option.' : ''}${isAdmin() ? '' : ' An admin can also pick a different player in Settings.'}</p>`);
     noPlayer.cur = { r, rel };
   };
-  const delStep1 = () => {
-    const what = loc.kind === 'folder' ? `the folder <b>${esc(loc.path)}</b> and <b>everything inside it</b> (${loc.n} library file${loc.n === 1 ? '' : 's'}, ${fmtSize(it.size)})` : `<b>${loc.n} file${loc.n === 1 ? '' : 's'}</b> of this title (${fmtSize(it.size)}), starting with <b>${esc(loc.path)}</b>`;
-    M.set(`${head('Delete this title?', false)}<div class="warn"><b>Warning.</b> This will delete ${what} from the server.<br>NFS has no recycle bin. Deleted files cannot be restored.</div>
-      <div class="acts"><button class="btn" data-do="back">Cancel</button><button class="btn danger" data-do="del2">Continue</button></div>`);
-  };
-  const delStep2 = () => {
-    M.set(`${head('Last chance', false)}<div class="warn"><b>This cannot be undone.</b> Type the title exactly to confirm:<br><b>${esc(it.title)}</b></div>
-      <form class="bar2"><label class="grow">Title<input name="t" autocomplete="off" autofocus></label><button class="btn danger" disabled>Delete forever</button><button type="button" class="btn" data-do="back">Cancel</button></form>`);
-    const f = M.dlg.querySelector('form'), b = f.querySelector('.danger');
-    f.t.oninput = () => { b.disabled = f.t.value !== it.title; };
-    f.onsubmit = e => { e.preventDefault(); if (f.t.value === it.title) run(() => api.item.del(S.sid, id, f.t.value), 'Deleted. Reading the library again...'); };
-  };
   M.dlg.addEventListener('change', e => {
     const s = e.target.closest('[data-alangsel]'); if (!s) return;
     api.audio.set(S.sid, id, s.value || null).then(r => { it.alang = r.alang; it.alangOv = r.alangOv; refreshView(); main(); }, err => toast(err.message, true));
   });
   M.dlg.addEventListener('click', e => {
-    const d = e.target.closest('[data-do]'), cd = e.target.closest('[data-cd]'), go_ = e.target.closest('[data-go]');
-    if (cd) return moveView(cd.dataset.cd);
+    const d = e.target.closest('[data-do]');
     const pl = e.target.closest('[data-play]'); if (pl) return startPlay(pl.dataset.play);
     const sf = e.target.closest('[data-subf]'); if (sf) return subsSearch(sf.dataset.subf);
     const sd = e.target.closest('[data-subdl],[data-subretry]'); if (sd) return subsDownload(sd.dataset.subdl || sd.dataset.subretry);
     const sa = e.target.closest('[data-subas]'); if (sa) { const k = sa.dataset.subas, cut = k.indexOf('|'); return api.subs.saveAs(k.slice(0, cut), k.slice(cut + 1)).then(p => p && toast('Saved to ' + p), err => toast(err.message, true)); }
-    if (go_) return run(() => api.item.move(S.sid, id, go_.dataset.go), 'Moved. Reading the library again...');
     if (!d) return;
     ({ play: playView, subs: subsView, getvlc: () => api.play.getVlc().catch(err => toast(err.message, true)),
       choose: async () => { try { const p = await api.play.choose(); if (p) { toast('Player set: ' + p.name); startPlay(noPlayer.cur.rel); } } catch (err) { toast(err.message, true); } },
       deflt: () => api.play.def(S.sid, id, noPlayer.cur.rel).catch(err => toast(err.message, true)),
       copy: () => api.play.copy(noPlayer.cur.r.link).then(() => toast('Link copied'), err => toast(err.message, true)),
-      close: M.close, back: main, imdb: () => api.meta.imdb(m.imdbId).catch(err => toast(err.message, true)), assist: () => { M.close(); assistOpen(id); }, rename: renameView, move: () => moveView(''), delete: delStep1, del2: delStep2 })[d.dataset.do]();
+      close: M.close, back: main, imdb: () => api.meta.imdb(m.imdbId).catch(err => toast(err.message, true)), assist: () => { M.close(); assistOpen(id); }, files: () => { M.close(); FM.sid = S.sid; FM.dir = loc.kind === 'folder' ? loc.path : loc.path.split('/').slice(0, -1).join('/'); go('files'); } })[d.dataset.do]();
   });
   main();
   if (m.found && (!m.full || (!m.title && !m.titleTried)) && m.imdbId) {    // cast, director and plot: one OMDb request the first time, cached after that
@@ -850,6 +818,7 @@ api.onMetaQuota(q => { const was = S.quota && S.quota.state; S.quota = { ...S.qu
 api.onMetaProgress(p => { if (p.sid !== S.sid) return; S.act.meta = !p.paused && p.done < p.total ? p : null; renderAct(); if (!S.act.meta) later(); });
 api.onProbe(d => { if (d.sid !== S.sid) return; const it = S.items.find(i => i.id === d.id); if (it && d.info) Object.assign(it, d.info); later(); });
 api.onUpdate(renderUpdate);
+api.onFiles(fmProgress);
 api.onProbeProgress(p => { if (p.sid !== S.sid) return; S.act.probe = p.done < p.total ? p : null; renderAct(); });
 api.onMetaError(m => { S.act.meta = null; renderAct(); toast('Metadata: ' + m, true); });
 api.onProbeError(m => { S.act.probe = null; renderAct(); toast('Media info: ' + m, true); });

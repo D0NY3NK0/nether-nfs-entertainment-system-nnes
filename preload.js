@@ -47,12 +47,13 @@ contextBridge.exposeInMainWorld('api', {
     status: () => call('play:status'), files: (sid, id) => call('play:files', sid, id), open: (sid, id, rel) => call('play:open', sid, id, rel),
     def: (sid, id, rel) => call('play:default', sid, id, rel), choose: () => call('play:choose'), copy: t => call('play:copy', t), getVlc: () => call('play:getvlc')
   },
-  item: {
-    dirs: (sid, rel) => call('item:dirs', sid, rel),
-    rename: (sid, id, name) => call('item:rename', sid, id, name),
-    move: (sid, id, dest) => call('item:move', sid, id, dest),
-    del: (sid, id, title) => call('item:delete', sid, id, title)
+  files: {
+    list: (sid, dir) => call('fm:list', sid, dir), inspect: (sid, paths, withSubs) => call('fm:inspect', sid, paths, withSubs),
+    mkdir: (sid, dir, name) => call('fm:mkdir', sid, dir, name), rename: (sid, p, name, withSubs) => call('fm:rename', sid, p, name, withSubs),
+    transfer: (sid, op, paths, dest, withSubs) => call('fm:transfer', sid, op, paths, dest, withSubs),
+    remove: (sid, ticket) => call('fm:delete', sid, ticket), cancel: () => call('fm:cancel'), busy: () => call('fm:busy')
   },
+  onFiles: on('fm-progress'),
   lib: { scan: (id, force) => call('lib:scan', id, !!force), cancel: id => call('lib:cancel', id) },
   onMeta: on('meta'), onMetaError: on('meta-error'), onMetaProgress: on('meta-progress'), onMetaQuota: on('meta-quota'),
   audio: { set: (sid, id, lang) => call('audio:set', sid, id, lang) },

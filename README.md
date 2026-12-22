@@ -1,4 +1,4 @@
-# NNES - Nether NFS Entertainment System (v1.4)
+# NNES - Nether NFS Entertainment System (v1.14)
 
 Windows desktop explorer for an NFS media library. Nether-themed, with login, roles (admin / user), multiple servers, filters, posters, IMDb and Rotten Tomatoes scores, real video/audio codecs, subtitle flags and genre colours.
 
@@ -32,7 +32,15 @@ Wrong poster or title (e.g. "300")? As admin, press **Assist** on the card, sear
 Stored in your user profile: users, servers, metadata cache (poster URLs, not images), probe cache, Assist overrides.
 
 ## Title menu (click a title)
-Details, Assist, and for admins: Rename, Move, Delete (two warnings, then type the title). These act on the title's own folder, or only on its own file(s) when the folder is shared. They need write access: the header badge shows READ + WRITE or READ ONLY, read from the server (NFS ACCESS). With root_squash, set a UID/GID that may write. Deleting is permanent (no recycle bin on NFS).
+Details, Play, and for admins: Find subtitles, Assist and Show in Files. File changes happen only in the Files tab.
+
+## File Manager (v1.14, admins only)
+The **Files** tab shows folders, videos and subtitles of the library root: New folder, Rename, Copy, Move, Delete.
+- Other files (.nfo, posters, ...) are never listed or picked on their own. They travel with their folder, and Delete names them before you confirm.
+- Nothing is overwritten. The extension of a file cannot be changed. Subtitles named like a video can follow it (ticked by default).
+- Delete asks twice. NFS has no recycle bin.
+- Copying over NFS streams the data through your PC (NFSv3 cannot copy inside the server), so large files take a while. Progress is shown and the copy
+  can be stopped. It is written to a hidden `.nnespart` name and renamed only when complete.
 
 ## Themes
 Nether, Overworld (light), End, Warden. Pick them in Settings (read-only users see just this Appearance panel).
@@ -71,7 +79,7 @@ The stream server writes a small log to `stream.log` in NNES's data folder (`%AP
 ## SMB shares (v1.7)
 
 Besides direct NFS, a server can be an **SMB share** (Samba or a Windows share). NNES reads it through Windows' own SMB client, so
-everything works the same: library, probing, rename/move/delete, free space, export and Play (the player opens the file from `\\host\share`).
+everything works the same: library, probing, file management, free space, export and Play (the player opens the file from `\\host\share`).
 
 Add a server, choose *SMB (Windows share, Samba)* and fill in host, share name and an optional sub-folder. Press **Connect** in the server list to sign in
 (user name and password go straight to Windows' `net use`; NNES never stores the password, and Windows remembers the connection). For a share without login, leave
@@ -79,7 +87,7 @@ the user empty. If Windows says it already has a connection to that server with 
 
 ## Cleanup report (v1.8)
 
-The **Cleanup** tab lists candidates; it never changes anything by itself. Click a row to open the title menu, where admins can rename, move or delete.
+The **Cleanup** tab lists candidates; it never changes anything by itself. Click a row to open the title menu, where admins can jump to the file with Show in Files.
 
 - **Duplicates:** the same title and year more than once (for example 720p and 1080p). Matches by IMDb id when the match is confident, otherwise by name and year.
   The best version is the highest resolution, then the biggest file. The tile shows how much space removing the lesser versions would free.

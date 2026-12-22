@@ -195,6 +195,41 @@ class Nfs {
       }
     } catch (e) { try { await this.remove(dirFh, name); } catch { /* leave it */ } throw e; }
   }
+  async mkdir(dirFh, name, mode = 0o755) {
+    await this.call(9, new W().opaque(dirFh).string(name).u32(1).u32(mode).u32(0).u32(0).u32(0).u32(0).u32(0));
+  }
+  // Copy one file inside the server's export: NFSv3 cannot do it server-side, so the data passes through this PC.
+  // UNSTABLE writes in parallel, then one COMMIT; the write verifier tells whether the server restarted in between.
+  async copyFile(srcFh, dstDirFh, name, mode, onBytes, check) {
+    const size = (await this.attrs(srcFh)).size;
+    const w = new W().opaque(dstDirFh).string(name).u32(1).u32(1).u32(mode).u32(0).u32(0).u32(0).u32(0).u32(0);   // GUARDED: never overwrites
+    const r = await this.call(8, w);
+    const fh = r.bool() ? Buffer.from(r.opaque()) : (await this.lookup(dstDirFh, name)).fh;
+    let verf = null;
+    const same = v => { if (verf && !verf.equals(v)) throw new Error('The server restarted during the copy. Try again.'); verf = v; };
+    const writeAt = async (off, data) => {
+      while (data.length) {
+        const a = await this.call(7, new W().opaque(fh).u64(off).u32(data.length).u32(0).opaque(data));     // UNSTABLE
+        if (a.bool()) a.skip(24);
+        postOp(a);
+        const n = a.u32(); a.u32(); same(Buffer.from(a.fixed(8)));
+        if (!n) throw new Error('The server accepted no data');
+        data = data.subarray(n); off += n;
+      }
+    };
+    for (let off = 0; off < size;) {
+      if (check) check();
+      const block = await this.readRange(srcFh, off, Math.min(524288, size - off), 32768, 16);
+      if (!block.length) throw new Error('The file became shorter while it was being copied');
+      const jobs = [];
+      for (let p = 0; p < block.length; p += 32768) jobs.push(writeAt(off + p, block.subarray(p, p + 32768)));
+      await Promise.all(jobs);
+      off += block.length; if (onBytes) onBytes(block.length);
+    }
+    const c = await this.call(21, new W().opaque(fh).u64(0).u32(0));
+    if (c.bool()) c.skip(24);
+    postOp(c); same(Buffer.from(c.fixed(8)));
+  }
   async attrs(fh) { const r = await this.call(1, new W().opaque(fh)); return fattr(r); }
   async rename(fromDir, fromName, toDir, toName) { await this.call(14, new W().opaque(fromDir).string(fromName).opaque(toDir).string(toName)); }
   async remove(dir, name) { await this.call(12, new W().opaque(dir).string(name)); }

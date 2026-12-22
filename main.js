@@ -432,9 +432,11 @@ H('lib:cancel', 'user', id => {
   enrichToken.set(id, 'stopped'); probeToken.set(id, 'stopped');
   return true;
 });
+const stale = new Set();       // servers whose files were changed since their last scan
 H('lib:scan', 'user', async (id, force) => {
   const s = getServer(id);
-  if (force || !scans.has(id)) {
+  if (force || !scans.has(id) || stale.has(id)) {
+    stale.delete(id);
     const old = scanJobs.get(id); if (old) old.stop = true;
     const job = { stop: false }; scanJobs.set(id, job);
     try { scans.set(id, await scanServer(s, job)); }
@@ -477,6 +479,12 @@ async function withFs(s, fn) {
     try {
       const base = await nfsc.descend(c, root, s.subdir);
       const dirFh = async rel => { let fh = base; for (const x of segs(rel)) fh = (await c.lookup(fh, x)).fh; return fh; };
+      const stat = async rel => {
+        const [d, n] = parentOf(rel);
+        try { const at = (await c.lookup(await dirFh(d), n)).attrs; return at ? entry(n, at) : null; } catch (e) { if (e.nfs === 2) return null; throw e; }
+      };
+      const entry = (name, at) => ({ name, type: at.type === 2 ? 'dir' : at.type === 1 ? 'file' : at.type === 5 ? 'link' : 'other', size: at.size, mtime: at.mtime, mode: at.mode });
+      const modeOf = async (rel, dflt) => { const at = rel ? await stat(rel) : null; return at ? at.mode & 0o777 : dflt; };
       return await fn({
         rename: async (from, to) => { const [fd, fn_] = parentOf(from), [td, tn] = parentOf(to); await c.rename(await dirFh(fd), fn_, await dirFh(td), tn); },
         removeFile: async rel => { const [d, n] = parentOf(rel); await c.remove(await dirFh(d), n); },
@@ -484,19 +492,38 @@ async function withFs(s, fn) {
         writeFile: async (rel, buf) => { const [d, n] = parentOf(rel); await c.createFile(await dirFh(d), n, buf); },
         canWrite: async rel => (await c.access(await dirFh(rel))).write,
         exists: async rel => { const [d, n] = parentOf(rel); try { await c.lookup(await dirFh(d), n); return true; } catch (e) { if (e.nfs === 2) return false; throw e; } },
-        dirs: async rel => (await c.list(await dirFh(rel))).filter(e => e.attrs && e.attrs.type === 2).map(e => e.name).sort((a, b) => a.localeCompare(b))
+        list: async rel => (await c.list(await dirFh(rel))).filter(e => e.attrs).map(e => entry(e.name, e.attrs)),
+        stat,
+        mkdir: async (rel, like) => { const [d, n] = parentOf(rel); await c.mkdir(await dirFh(d), n, (await modeOf(like, 0o755)) | 0o700); },
+        copyFile: async (from, to, onBytes, check) => { const [d, n] = parentOf(to); await c.copyFile(await dirFh(from), await dirFh(d), n, (await modeOf(from, 0o644)) | 0o600, onBytes, check); },
+        free: async () => (await c.fsstat(base)).avail
       });
     } finally { c.close(); }
   }
   const root = rootOf(s), at = rel => path.join(root, ...segs(rel));
+  const entry = (name, st) => ({ name, type: st.isSymbolicLink() ? 'link' : st.isDirectory() ? 'dir' : st.isFile() ? 'file' : 'other', size: st.size, mtime: Math.floor(st.mtimeMs / 1000) });
   return fn({
+    caseInsensitive: process.platform === 'win32',
     rename: (from, to) => fs.promises.rename(at(from), at(to)),
     removeFile: rel => fs.promises.unlink(at(rel)),
     removeTree: rel => fs.promises.rm(at(rel), { recursive: true }),
     writeFile: (rel, buf) => fs.promises.writeFile(at(rel), buf, { flag: 'wx' }),
     canWrite: rel => fs.promises.access(at(rel), fs.constants.W_OK).then(() => true, () => false),
     exists: rel => fs.promises.access(at(rel)).then(() => true, () => false),
-    dirs: async rel => (await fs.promises.readdir(at(rel), { withFileTypes: true })).filter(e => e.isDirectory()).map(e => e.name).sort((a, b) => a.localeCompare(b))
+    list: async rel => {
+      const names = await fs.promises.readdir(at(rel)), out = [];
+      for (const n of names) { try { out.push(entry(n, await fs.promises.lstat(path.join(at(rel), n)))); } catch { /* vanished or unreadable */ } }
+      return out;
+    },
+    stat: rel => fs.promises.lstat(at(rel)).then(st => entry(baseOf(rel), st), e => { if (e.code === 'ENOENT') return null; throw e; }),
+    mkdir: rel => fs.promises.mkdir(at(rel)),
+    copyFile: async (from, to, onBytes, check) => {
+      const { pipeline } = require('stream/promises'), { Transform } = require('stream');
+      let stop = null;
+      const count = new Transform({ transform(chunk, _e, cb) { try { if (check) check(); if (onBytes) onBytes(chunk.length); cb(null, chunk); } catch (e) { stop = e; cb(e); } } });
+      try { await pipeline(fs.createReadStream(at(from)), count, fs.createWriteStream(at(to), { flags: 'wx' })); } catch (e) { throw stop || e; }
+    },
+    free: async () => { const x = await fs.promises.statfs(root); return x.bavail * x.bsize; }
   });
 }
 const itemOf = (sid, id) => {
@@ -505,92 +532,71 @@ const itemOf = (sid, id) => {
   return it;
 };
 const needWrite = sid => { const p = permsOf.get(sid); if (p && !p.write) throw new Error('This server is read-only for this PC (' + (p.how === 'nfs' ? 'export is ro or the UID/GID has no write access' : 'mounted read-only') + ').'); };
-const okName = n => {
-  const v = String(n || '').trim();
-  if (!v || v.length > 200 || v === '.' || v === '..' || /[\/\\:*?"<>|\0-\x1f]/.test(v)) throw new Error('Name cannot be empty or contain  / \\ : * ? " < > |');
-  return v;
-};
 const dirOf = p => p.slice(0, p.lastIndexOf('/') + 1 > 0 ? p.lastIndexOf('/') : 0);
 const baseOf = p => p.slice(p.lastIndexOf('/') + 1);
 const join = (d, n) => (d ? d + '/' + n : n);
 
-// After files moved: carry the Assist choice and cached media info over to the new paths; the next scan picks up the rest.
-function migrate(sid, it, pairs) {
-  if (it.type === 'movie' && pairs.length) {
-    const ov = mem('overrides.json'), old = ovKey(sid, it.id), nid = ovKey(sid, sc.md5('movie|' + pairs[0][1]));
-    if (ov[old]) { ov[nid] = ov[old]; delete ov[old]; flush('overrides.json'); }
-    const al = mem('audlang.json'); if (al[old]) { al[nid] = al[old]; delete al[old]; flush('audlang.json'); }
+/* ---------- File Manager (admin) ---------- */
+const fsops = require('./fsops.js');
+// Files moved: carry the Assist choice, stated audio language and cached media info to the new paths, and keep the last scan usable.
+function movedFiles(sid, pairs) {
+  const to = p => { for (const [a, b] of pairs) if (p === a || p.startsWith(a + '/')) return b + p.slice(a.length); return p; };
+  for (const it of scans.get(sid) || []) {
+    const old = it.id;
+    it._files.vids = it._files.vids.map(to); it._files.subs = it._files.subs.map(to); if (it._dir) it._dir = to(it._dir);
+    if (it.type !== 'movie' || !it._files.vids.length) continue;
+    const id = sc.md5('movie|' + it._files.vids[0]);
+    if (id === old) continue;
+    for (const f of ['overrides.json', 'audlang.json']) { const o = mem(f), k = ovKey(sid, old); if (o[k]) { o[ovKey(sid, id)] = o[k]; delete o[k]; flush(f); } }
+    it.id = id;
   }
-  const pc = mem('probe.json');
-  for (const [from, to] of pairs) for (const k of Object.keys(pc)) {
-    const pre = sid + '|' + from + '|';
-    if (k.startsWith(pre)) { pc[sid + '|' + to + '|' + k.slice(pre.length)] = pc[k]; delete pc[k]; }
+  const pc = mem('probe.json'), pre = sid + '|';
+  for (const k of Object.keys(pc)) {
+    if (!k.startsWith(pre)) continue;
+    const [rel, ...rest] = k.slice(pre.length).split('|');
+    if (to(rel) !== rel) { pc[pre + to(rel) + '|' + rest.join('|')] = pc[k]; delete pc[k]; }
   }
-  flush('probe.json'); scans.delete(sid);
+  flush('probe.json');
 }
-const filesOf = it => [...it._files.vids, ...it._files.subs];
-
-H('item:dirs', 'admin', (sid, rel) => withFs(getServer(sid), async f => ({ path: segs(rel).join('/'), dirs: await f.dirs(rel) })));
-
-H('item:rename', 'admin', async (sid, id, newName) => {
-  const s = getServer(sid), it = itemOf(sid, id), name = okName(newName); needWrite(sid);
-  return withFs(s, async f => {
-    const pairs = [];
-    if (it._dir) {
-      const to = join(dirOf(it._dir), name);
-      if (to === it._dir) throw new Error('That is already the name');
-      if (await f.exists(to)) throw new Error('A folder named "' + name + '" already exists there');
-      await f.rename(it._dir, to);
-      for (const v of it._files.vids) pairs.push([v, to + v.slice(it._dir.length)]);
-    } else {
-      if (it.type !== 'movie' || it._files.vids.length !== 1) throw new Error('Renaming needs the title to be a single file or to have its own folder.');
-      const v = it._files.vids[0], dir = dirOf(v), file = baseOf(v), ext = file.slice(file.lastIndexOf('.')), oldBase = file.slice(0, file.lastIndexOf('.'));
-      const nb = name.toLowerCase().endsWith(ext.toLowerCase()) ? name.slice(0, -ext.length) : name;
-      if (nb === oldBase) throw new Error('That is already the name');
-      const moves = [[v, join(dir, nb + ext)]];
-      for (const sb of it._files.subs) { const b = baseOf(sb); if (b.startsWith(oldBase)) moves.push([sb, join(dirOf(sb), nb + b.slice(oldBase.length))]); }
-      for (const [, to] of moves) if (await f.exists(to)) throw new Error('"' + baseOf(to) + '" already exists');
-      for (const [from, to] of moves) await f.rename(from, to);
-      pairs.push(moves[0]);
-    }
-    migrate(sid, it, pairs); return true;
+let fmJob = null;          // one change at a time
+const deleteTickets = new Map();
+async function change(sid, label, run) {
+  needWrite(sid);
+  if (fmJob) throw new Error('Wait until the current file operation is finished');
+  const job = fmJob = { label, stop: false, progress: null };
+  try { return await withFs(getServer(sid), f => run(f, job)); }
+  finally { fmJob = null; stale.add(sid); send('fm-progress', null); }       // the next look at the library reads the server again
+}
+const rels = paths => (Array.isArray(paths) ? paths : []).map(p => segs(p).join('/'));
+H('fm:list', 'admin', (sid, dir) => withFs(getServer(sid), f => fsops.list(f, segs(dir).join('/'))));
+H('fm:inspect', 'admin', (sid, paths, withSubs) => withFs(getServer(sid), async f => {
+  const r = await fsops.inspect(f, rels(paths), !!withSubs);
+  const ticket = crypto.randomBytes(8).toString('hex');
+  deleteTickets.clear(); deleteTickets.set(ticket, { sid, paths: r.paths });
+  return { ...r, ticket };
+}));
+H('fm:mkdir', 'admin', (sid, dir, name) => change(sid, 'New folder', f => fsops.mkdir(f, segs(dir).join('/'), name)));
+H('fm:rename', 'admin', (sid, p, name, withSubs) => change(sid, 'Renaming', async f => {
+  const moves = await fsops.rename(f, segs(p).join('/'), name, !!withSubs);
+  movedFiles(sid, moves); return moves.length;
+}));
+H('fm:transfer', 'admin', (sid, op, paths, dest, withSubs) => {
+  if (op !== 'move' && op !== 'copy') throw new Error('Unknown operation');
+  return change(sid, op === 'move' ? 'Moving' : 'Copying', async (f, job) => {
+    const r = await fsops.transfer(f, op, rels(paths), segs(dest).join('/'), !!withSubs, { progress: p => { job.progress = { label: job.label, ...p }; send('fm-progress', job.progress); }, cancelled: () => job.stop });
+    if (op === 'move') movedFiles(sid, r.done);
+    return { count: r.done.length, links: r.links, cancelled: r.cancelled };
   });
 });
-
-H('item:move', 'admin', async (sid, id, destRel) => {
-  const s = getServer(sid), it = itemOf(sid, id), dest = segs(destRel).join('/'); needWrite(sid);
-  return withFs(s, async f => {
-    if (dest && !(await f.dirs(dirOf(dest))).includes(baseOf(dest))) throw new Error('Destination folder does not exist');
-    const pairs = [];
-    if (it._dir) {
-      if (dest === it._dir || dest.startsWith(it._dir + '/')) throw new Error('Cannot move a folder into itself');
-      if (dest === dirOf(it._dir)) throw new Error('It is already in that folder');
-      const to = join(dest, baseOf(it._dir));
-      if (await f.exists(to)) throw new Error('"' + baseOf(it._dir) + '" already exists in the destination');
-      await f.rename(it._dir, to);
-      for (const v of it._files.vids) pairs.push([v, to + v.slice(it._dir.length)]);
-    } else {
-      const moves = filesOf(it).map(p => [p, join(dest, baseOf(p))]);
-      if (new Set(moves.map(m => m[1])).size !== moves.length) throw new Error('Some files share a name, so they cannot be moved together');
-      if (moves.every(([a, b]) => a === b)) throw new Error('It is already in that folder');
-      for (const [, to] of moves) if (await f.exists(to)) throw new Error('"' + baseOf(to) + '" already exists in the destination');
-      for (const [from, to] of moves) await f.rename(from, to);
-      for (const [from, to] of moves) if (it._files.vids.includes(from)) pairs.push([from, to]);
-    }
-    migrate(sid, it, pairs); return true;
-  });
+// deleting needs the ticket of the list the person was just shown
+H('fm:delete', 'admin', (sid, ticket) => {
+  const t = deleteTickets.get(ticket);
+  if (!t || t.sid !== sid) throw new Error('Select the items and press Delete again');
+  deleteTickets.delete(ticket);
+  return change(sid, 'Deleting', async f => (await fsops.remove(f, t.paths)).length);
 });
-
-H('item:delete', 'admin', async (sid, id, confirmTitle) => {
-  const s = getServer(sid), it = itemOf(sid, id); needWrite(sid);
-  if (confirmTitle !== it.title) throw new Error('Confirmation does not match the title');
-  return withFs(s, async f => {
-    if (it._dir) await f.removeTree(it._dir); else for (const p of filesOf(it)) await f.removeFile(p);
-    const ov = mem('overrides.json'); delete ov[ovKey(sid, it.id)]; flush('overrides.json');
-    const al = mem('audlang.json'); delete al[ovKey(sid, it.id)]; flush('audlang.json');
-    scans.delete(sid); return true;
-  });
-});
+H('fm:cancel', 'admin', () => { if (fmJob) fmJob.stop = true; return true; });
+H('fm:busy', 'admin', () => (fmJob ? fmJob.progress || { label: fmJob.label } : null));
 
 /* ---------- Play ---------- */
 // Direct NFS: NNES reads the file itself and serves it to the player on 127.0.0.1 (see stream.js), so neither a Windows NFS client
@@ -818,6 +824,9 @@ app.whenReady().then(() => {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  if (win.on) win.on('close', e => {       // closing now would cut a copy or move in half
+    if (fmJob && dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep NNES open', 'Close anyway'], defaultId: 0, cancelId: 0, message: 'A file operation is still running.', detail: 'Closing now stops it. A half-copied file stays hidden on the server.' }) === 0) e.preventDefault();
+  });
   updates.startup();
 });
 app.on('window-all-closed', () => app.quit());
