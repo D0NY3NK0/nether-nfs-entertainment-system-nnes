@@ -63,7 +63,7 @@ function wantPop(items) {
   }
   if (popWait.length && !S.popTimer) S.popTimer = setTimeout(async () => {
     S.popTimer = null;
-    try { const r = await api.pop.get(popWait.splice(0)); S.popKey = r.hasKey; if (!r.hasKey) popAsked.clear(); gotPop(r.scores); } catch { popAsked.clear(); }
+    try { const r = await api.pop.get(popWait.splice(0)); S.popKey = r.hasKey; S.popQuota = r.quota; renderPopQuota(); if (!r.hasKey) popAsked.clear(); gotPop(r.scores); } catch { popAsked.clear(); }
   }, 150);
 }
 // one line under the Library saying where the audience scores stand
@@ -233,6 +233,7 @@ async function loadLib(force) {
   try {
     const r = await api.lib.scan(sid, force); if (sid !== S.sid) return;
     S.quota = r.quota || S.quota; renderQuota();
+    api.pop.quota().then(q => { S.popQuota = q; renderPopQuota(); }).catch(() => {});
     if (r.cancelled) { S.note = 'Scan stopped'; toast('Scan stopped'); } else { S.items = r.items; S.perms = r.perms || null; S.subLangs = r.subLangs; S.audioLangs = r.audioLangs; }
   }
   catch (e) { if (sid !== S.sid) return; S.items = []; S.err = e.message; }
@@ -251,6 +252,17 @@ function renderQuota() {
   if (!q) { el.innerHTML = ''; return; }
   const bad = q.state === 'exhausted', warn = q.state === 'paused' || q.used / q.limit > 0.9;
   el.innerHTML = `<span class="perm ${bad ? 'ro' : warn ? 'warn' : 'rw'}" title="${esc(`OMDb requests today: ${q.used} of ${q.limit}. The count resets at 00:00 UTC (${resetAt()} your time).` + (q.state === 'paused' ? ' Automatic loading is paused to keep the last few requests for Assist.' : ''))}">OMDb ${bad ? 'LIMIT' : q.used + '/' + q.limit}</span>`;
+}
+// MDBList requests today, beside the OMDb counter and in Settings
+const popQuotaText = () => (S.popQuota ? `Used today: ${S.popQuota.used} of ${S.popQuota.limit}, as MDBList counts it for your whole account; resets at 00:00 UTC.` : 'The request count appears after the first lookup of the day.');
+function renderPopQuota() {
+  const note = $('#mnote'); if (note) note.textContent = popQuotaText();
+  let el = $('#popquota'); const near = $('#quota');
+  if (!el) { if (!near) return; el = document.createElement('span'); el.id = 'popquota'; near.after(el); }
+  const q = S.popQuota;
+  if (!q) { el.innerHTML = ''; return; }
+  const bad = q.used >= q.limit;
+  el.innerHTML = `<span class="perm ${bad ? 'ro' : q.used / q.limit > 0.9 ? 'warn' : 'rw'}" title="${esc(`MDBList requests today: ${q.used} of ${q.limit}. Resets at 00:00 UTC (${resetAt()} your time).`)}">MDBList ${bad ? 'LIMIT' : q.used + '/' + q.limit}</span>`;
 }
 function quotaBanner() {
   const q = S.quota; if (!q || q.state === 'ok') return '';
@@ -503,6 +515,7 @@ async function settingsView() {
   <section class="panel"><h2>Audience score (MDBList)</h2><div class="form">
     <label class="wide">MDBList API key (free at mdblist.com, under Preferences)<input name="mdbKey" type="password" autocomplete="off" value="${esc(set.mdbKey || '')}"></label>
     <p class="note wide">Shows the Rotten Tomatoes Popcornmeter on your titles. A free key allows 1000 lookups a day; scores are kept for 7 days.</p>
+    <p class="note wide" id="mnote">${esc(popQuotaText())}</p>
   </div></section>
   <section class="panel"><h2>Subtitles (OpenSubtitles)</h2><div class="form">
     <label class="wide">OpenSubtitles API key (for Find subtitles)<input name="osKey" type="password" autocomplete="off" value="${esc(set.osKey || '')}" placeholder="from opensubtitles.com > API consumers"></label>
@@ -890,6 +903,7 @@ api.onFiles(fmQueue);
 for (const ev of ['dragover', 'drop']) window.addEventListener(ev, e => e.preventDefault());
 api.onProbeProgress(p => { if (p.sid !== S.sid) return; S.act.probe = p.done < p.total ? p : null; renderAct(); });
 api.onPop(gotPop);
+api.onPopQuota(q => { S.popQuota = q; renderPopQuota(); });
 api.onPopStatus(s => { if (s.problem && s.problem !== (S.popState || {}).problem) toast('Audience scores: ' + s.problem, true); S.popState = s; drawPopState(); });
 api.onMetaError(m => { S.act.meta = null; renderAct(); toast('Metadata: ' + m, true); });
 api.onProbeError(m => { S.act.probe = null; renderAct(); toast('Media info: ' + m, true); });

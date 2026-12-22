@@ -7,7 +7,8 @@ const KEEP = 7 * 864e5, KEEP_NONE = 864e5;                 // a missing score is
 const defaultGet = url => new Promise((res, rej) => {
   https.get(url, { timeout: 10000, headers: { 'User-Agent': 'NNES' } }, r => {
     let b = ''; r.on('data', c => b += c);
-    r.on('end', () => { let body = null; try { body = JSON.parse(b); } catch { /* not JSON */ } res({ status: r.statusCode, body, retryAfter: r.headers['retry-after'] }); });
+    r.on('end', () => { let body = null; try { body = JSON.parse(b); } catch { /* not JSON */ } res({ status: r.statusCode, body, retryAfter: r.headers['retry-after'],
+      limit: r.headers['x-ratelimit-limit'], remaining: r.headers['x-ratelimit-remaining'] }); });
   }).on('error', rej).on('timeout', function () { this.destroy(new Error('MDBList did not answer')); });
 });
 const scoreOf = body => {
@@ -17,8 +18,9 @@ const scoreOf = body => {
 };
 // one score: { v } (null when MDBList has none). Errors with .stop end the run; others only skip that title.
 // Only a real answer about the title may be cached: an error message sent with status 200 is not "no score".
-async function lookup(get, key, id, type) {
+async function lookup(get, key, id, type, count = () => {}) {
   const r = await get(`https://api.mdblist.com/imdb/${type}/${encodeURIComponent(id)}?apikey=${encodeURIComponent(key)}`);
+  count(r);
   const body = r.body || {}, said = String(body.error || body.message || body.detail || '').slice(0, 120);
   if (r.status === 200 && Array.isArray(body.ratings)) return { v: scoreOf(body), s: body.ratings.map(x => x && x.source) };
   if (r.status === 404) return { v: null, s: null };
@@ -30,7 +32,16 @@ async function lookup(get, key, id, type) {
   throw e;
 }
 // store: an object kept on disk by the caller. want() returns what is known now and fetches the rest in the background.
-function make({ store, save, key, send, get = defaultGet }) {
+// Today's requests as MDBList reports them (the whole account, so other apps count too). Resets at 00:00 UTC.
+const today = () => new Date().toISOString().slice(0, 10);
+function make({ store, save, key, send, usage = () => ({}), saveUsage = () => {}, get = defaultGet }) {
+  const quota = () => { const u = usage(); return u.day === today() && u.limit ? { used: u.used, limit: u.limit } : null; };
+  const count = r => {
+    const limit = Number(r.limit), left = Number(r.remaining);
+    if (r.limit == null || r.remaining == null || !(limit > 0) || !(left >= 0)) return;
+    Object.assign(usage(), { day: today(), limit, used: Math.max(0, limit - left) });
+    saveUsage(); send('pop-quota', quota());
+  };
   const queue = new Map();
   let running = false, pauseUntil = 0, lastKey = '', timer = null, problem = '';
   // "no score" entries from 1.20.0 (without ok) may have been error messages: ask again
@@ -47,7 +58,7 @@ function make({ store, save, key, send, get = defaultGet }) {
         if (!key() || tried.has(id)) break;                            // a skipped title went to the back: next round
         tried.add(id);
         try {
-          const { v, s } = await lookup(get, key(), id, type);
+          const { v, s } = await lookup(get, key(), id, type, count);
           store()[id] = v == null ? { v, at: Date.now(), ok: 1, s } : { v, at: Date.now() };
           queue.delete(id); inARow = 0; problem = '';
           send('pop', { [id]: v });
@@ -64,12 +75,13 @@ function make({ store, save, key, send, get = defaultGet }) {
     } finally { running = false; if (n) save(); status(); }
   }
   return {
+    quota,
     // the person clicked one title without a score: ask now and say what came back
     async check(id, show) {
       if (!key()) return { message: 'Add an MDBList API key in Settings first.' };
       if (!/^tt\d{5,10}$/.test(String(id))) return { message: 'This title is not matched to IMDb. Use Assist to match it.' };
       try {
-        const { v, s } = await lookup(get, key(), id, show ? 'show' : 'movie');
+        const { v, s } = await lookup(get, key(), id, show ? 'show' : 'movie', count);
         store()[id] = v == null ? { v, at: Date.now(), ok: 1, s } : { v, at: Date.now() };
         queue.delete(id); problem = ''; save(); send('pop', { [id]: v }); status();
         return { v, message: v != null ? `Audience score: ${v}%` : s ? `MDBList has no audience score for ${id}. It sent: ${s.join(', ') || 'no ratings at all'}.`
