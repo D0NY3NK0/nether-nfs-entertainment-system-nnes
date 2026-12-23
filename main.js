@@ -264,7 +264,7 @@ H('settings:set', 'admin', s => {
   if (osUser !== (old.osUser || '')) { delete next.osToken; delete next.osPassEnc; }       // a different account: forget the old login
   wr('settings.json', next); return true;
 });
-H('settings:clearCache', 'admin', () => { resetMem('cache.json'); return true; });
+H('settings:clearCache', 'admin', () => { resetMem('cache.json'); resetMem('matches.json'); return true; });
 H('settings:clearProbe', 'admin', () => { resetMem('probe.json'); return true; });
 
 /* ---------- what this PC may do on the share ---------- */
@@ -413,27 +413,52 @@ const ovKey = (sid, id) => sid + '|' + id;
 const metaOf = (sid, it) => mem('overrides.json')[ovKey(sid, it.id)] || mem('cache.json')[cacheKey(it)] || null;
 async function enrich(sid, items, token) {
   if (!rd('settings.json', {}).mdbKey) return;
-  const cache = mem('cache.json'), ov = mem('overrides.json');
+  const cache = mem('cache.json'), ov = mem('overrides.json'), matches = mem('matches.json');
   const pending = items.filter(it => !ov[ovKey(sid, it.id)] && !cache[cacheKey(it)]);
-  let n = 0, bad = 0;
+  const GROUP = 25;                       // titles per details request: large enough to save, small enough for posters to appear
+  let n = 0, bad = 0, group = [];
   const live = () => enrichToken.get(sid) === token;
   const prog = () => { if (live()) send('meta-progress', { sid, done: n, total: pending.length }); };
+  const keep = () => { flush('cache.json'); flush('matches.json'); };
+  const tell = (it, k) => send('meta', { sid, id: it.id, meta: cache[k] });
+  async function fetchGroup() {
+    if (!group.length) return;
+    const now = group; group = [];
+    const got = await popcorn.many(now.map(g => g.m));
+    for (const { it, k, m } of now) {
+      cache[k] = got.get(m.id) || { found: false };
+      delete matches[k]; tell(it, k);
+    }
+    keep();
+  }
   if (!pending.length) return;
   prog();
-  for (const it of pending) {
-    if (!live()) return;
-    const k = cacheKey(it);
-    try {
-      if (!cache[k]) cache[k] = await popcorn.lookup(it);
-      send('meta', { sid, id: it.id, meta: cache[k] }); bad = 0;
-    } catch (e) {
-      // one odd title is skipped; a refused key, the daily limit or a dead connection stops the run
-      if (e.stop || ++bad >= 5) { flush('cache.json'); if (live()) { send('meta-progress', { sid, done: 0, total: 0, paused: true }); send('meta-error', e.message); } return; }
+  try {
+    for (const it of pending) {
+      if (!live()) return keep();
+      const k = cacheKey(it);
+      try {
+        if (cache[k]) tell(it, k);
+        else {
+          const m = matches[k] || await popcorn.match(it);     // a match found earlier is not searched for again
+          if (m) { matches[k] = m; group.push({ it, k, m }); }
+          else { cache[k] = { found: false }; tell(it, k); }
+        }
+        if (group.length >= GROUP) await fetchGroup();
+        bad = 0;
+      } catch (e) {
+        // one odd title is skipped; a refused key, the daily limit or a dead connection stops the run
+        if (e.stop || ++bad >= 5) throw e;
+      }
+      n++; prog();
+      if (n % 10 === 0) keep();
     }
-    n++; prog();
-    if (n % 10 === 0) flush('cache.json');
+    await fetchGroup();
+    keep(); prog();
+  } catch (e) {
+    keep();
+    if (live()) { send('meta-progress', { sid, done: 0, total: 0, paused: true }); send('meta-error', e.message); }
   }
-  flush('cache.json'); prog();
 }
 
 // Audience score (Popcornmeter) from MDBList, asked for by the window as titles appear
@@ -515,7 +540,7 @@ H('meta:imdb', 'user', id => {
 H('meta:reset', 'admin', async (sid, itemId) => {
   const it = (scans.get(sid) || []).find(i => i.id === itemId);
   delete mem('overrides.json')[ovKey(sid, itemId)]; flush('overrides.json');
-  if (it) { delete mem('cache.json')[cacheKey(it)]; flush('cache.json'); const token = crypto.randomBytes(4).toString('hex'); enrichToken.set(sid, token); enrich(sid, [it], token); }
+  if (it) { delete mem('matches.json')[cacheKey(it)]; flush('matches.json'); delete mem('cache.json')[cacheKey(it)]; flush('cache.json'); const token = crypto.randomBytes(4).toString('hex'); enrichToken.set(sid, token); enrich(sid, [it], token); }
   return true;
 });
 

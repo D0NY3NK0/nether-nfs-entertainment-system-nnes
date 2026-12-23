@@ -91,7 +91,7 @@ Both run on this PC. The helper program is downloaded on first use (FFmpeg LGPL 
 Nether, Overworld (light), End, Warden. Pick them in Settings (read-only users see just this Appearance panel).
 
 ## Daily limit
-Matching a title costs about two MDBList requests (up to five for a hard one). When the limit is reached, loading stops and the rest loads on a later Rescan. Titles that already have data are not requested again.
+Matching a title costs one search (up to four for a hard one); posters and ratings are then fetched 25 titles to a request, and weekly score updates up to 200 to a request. When the limit is reached, loading stops and the rest loads on a later Rescan. Titles that already have data are not requested again.
 
 ## Title details
 Clicking a title shows plot, director, cast, writers and runtime. With a TMDB key, cast, director and writers are fetched once when you open the title.
