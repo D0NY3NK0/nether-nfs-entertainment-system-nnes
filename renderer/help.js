@@ -6,7 +6,7 @@ const HELP = [
   ['Ratings', '<b>IMDb</b> is the IMDb rating. The popcorn bucket is the Rotten Tomatoes audience score (click "Audience –" to see why one is missing). <b>NNES</b> is 60% IMDb + 40% audience; <b>*</b> means only one of them is known. Netherite 85+, Diamond 75+, Gold 65+, Iron 50+, Stone below.'],
   ['Subtitles and languages', 'Flags show subtitle languages. Set your languages in Settings. Audio you understand counts as not needing subtitles. Admins can search OpenSubtitles from a title\'s details.'],
   ['Files (admins)', 'Move, copy, rename, delete and upload. Deleted items go to the Recycle Bin first. The activity log can undo renames and moves.'],
-  ['Coming soon', 'With a TMDB key: films in cinemas, series on TV, a release calendar, and the episodes missing from series on your server. ' + 'This product uses the TMDB API but is not endorsed or certified by TMDB.'],
+  ['Coming soon', 'With a TMDB key: films in cinemas, series premieres, a release calendar, and the episodes missing from series on your server. ' + 'This product uses the TMDB API but is not endorsed or certified by TMDB.'],
   ['Playing', 'NNES opens your video player (for example MPC-HC or VLC). Choose it under Settings.'],
   ['Accounts and security', 'Click your name at the top right to change your password, turn on 2FA and make recovery codes. <b>Admins</b> can do everything; <b>users</b> can only browse and play. The sign-in protects this app, not the files on your server: who can reach those is set on the server itself.'],
   ['When something is wrong', 'Check that the PC can reach the server, press <b>Test</b> in the server list, then <b>Rescan</b>. Still stuck? Report a bug below.']

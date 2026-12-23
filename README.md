@@ -3,7 +3,7 @@
 Windows desktop explorer for an NFS media library. Nether-themed, with login, roles (admin / user), multiple servers, filters, posters, IMDb scores and the Rotten Tomatoes audience score (Popcornmeter), real video/audio codecs, subtitle flags and genre colours.
 
 ## Coming soon, missing episodes and cast (TMDB, optional)
-Add a free TMDB key under Settings to get **Coming soon** (in cinemas, on TV, release calendar), **Missing episodes** (series on the server compared with what has aired, using SxxEyy numbers in file names) and cast and director. Set your two-letter country for cinema dates (default HR).
+Add a free TMDB key under Settings to get **Coming soon** (in cinemas, series premieres, release calendar), **Missing episodes** (series on the server compared with what has aired, using SxxEyy numbers in file names) and cast and director. Set your two-letter country for cinema dates (default HR).
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Accounts and security
@@ -21,7 +21,7 @@ The **Help** tab holds a short manual and opens pre-filled GitHub issues in your
 - **Pick me something** chooses a random title from what the Library filters show. Higher scores come up more often, and nothing repeats until every title had its turn.
 
 ## Audience score (Popcornmeter)
-OMDb only carries the critics' Tomatometer, so the audience score comes from [MDBList](https://mdblist.com/). Get a free API key there (Preferences, API) and enter it under Settings, Online services. NNES looks titles up by their IMDb id, keeps each score for 7 days and uses your own key only (free: 1000 lookups a day). Without a key, titles show "Audience –". Data via MDBList.
+The audience score comes from [MDBList](https://mdblist.com/). Get a free API key there (Preferences, API) and enter it under Settings, Online services. Each score is kept for 7 days and uses your own key only (free: 1000 requests a day, the header chip shows how many are used). Data via MDBList.
 
 ## Build the .exe (Windows)
 Double-click `build.bat`. It needs Node.js and internet, and produces `dist\NNES-1.9.4.exe` (portable, with MediaInfo inside).
@@ -47,7 +47,7 @@ NNES reads only the start of each file (or the MP4 header) over NFS and runs **M
 MediaInfo CLI is BSD-2-Clause licensed and is bundled in the built app (keep its licence file next to the exe). If it is missing, Settings has a "Download MediaInfo" button. ffprobe is used only if found on PATH or set manually (FFmpeg is LGPL/GPL, so it is not bundled).
 
 ## Assist
-Wrong poster or title (e.g. "300")? As admin, press **Assist** on the card, search OMDb, click the right entry. The choice is saved and survives rescans. Each search or pick uses OMDb requests (1000/day free).
+Wrong poster or title (e.g. "300")? As admin, press **Assist** on the card, search, click the right entry. The choice is saved and survives rescans. Each search or pick uses MDBList requests.
 
 ## Data
 Stored in your user profile: users, servers, metadata cache (poster URLs, not images), probe cache, Assist overrides.
@@ -90,11 +90,11 @@ Both run on this PC. The helper program is downloaded on first use (FFmpeg LGPL 
 ## Themes
 Nether, Overworld (light), End, Warden. Pick them in Settings (read-only users see just this Appearance panel).
 
-## OMDb daily limit
-NNES counts every OMDb request (header chip `OMDb used/limit`, resets 00:00 UTC; set your own limit in Settings). Automatic loading pauses when 25 requests are left, so Assist keeps working; if OMDb itself refuses, loading stops until the next day and the rest loads on the next Rescan. Titles that already have data are never requested again. One title costs at most 6 requests. Assist suggestions are shown 3 at a time.
+## Daily limit
+Matching a title costs about two MDBList requests (up to five for a hard one). When the limit is reached, loading stops and the rest loads on a later Rescan. Titles that already have data are not requested again.
 
 ## Title details
-Clicking a title shows plot, director, cast, writers and runtime. Fresh lookups already include them; for titles loaded earlier, NNES fetches them once when you open the title (1 OMDb request, then cached).
+Clicking a title shows plot, director, cast, writers and runtime. With a TMDB key, cast, director and writers are fetched once when you open the title.
 
 
 ## Play button (v1.5)

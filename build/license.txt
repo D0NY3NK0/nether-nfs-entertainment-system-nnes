@@ -14,7 +14,7 @@ By installing or using NNES you agree to the following.
    are responsible for how you use it and for following the laws that apply to you. Using NNES to infringe copyright or
    other rights is not permitted.
 
-4. Third-party programs and services. FFmpeg, aria2, MediaInfo, OMDb and OpenSubtitles belong to their own authors and
+4. Third-party programs and services. FFmpeg, aria2, MediaInfo, MDBList, TMDB and OpenSubtitles belong to their own authors and
    are used under their own terms.
 
 5. No warranty. NNES is provided "as is", without warranty of any kind. Back up anything you cannot afford to lose.

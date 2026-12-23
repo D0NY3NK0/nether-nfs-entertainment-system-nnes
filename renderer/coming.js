@@ -1,5 +1,5 @@
 'use strict';
-/* "Coming soon": in cinemas, on TV, the release calendar, and episodes missing from series on the server (TMDB). */
+/* "Coming soon": in cinemas, series premieres, the release calendar, and episodes missing from series on the server (TMDB). */
 const CS = { tab: 'cinemas', month: null, data: [], missing: null };
 const TMDB_NOTE = 'This product uses the TMDB API but is not endorsed or certified by TMDB.';
 const plainName = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/^(the|a|an) /, '').trim();
