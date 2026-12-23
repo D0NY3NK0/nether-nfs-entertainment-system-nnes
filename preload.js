@@ -76,7 +76,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   onFiles: on('fm-queue'),
   lib: { scan: (id, force) => call('lib:scan', id, !!force), cancel: id => call('lib:cancel', id) },
-  onMeta: on('meta'), onMetaError: on('meta-error'), onMetaProgress: on('meta-progress'),
+  onMeta: on('meta'), onMetaError: on('meta-error'), onMetaProgress: on('meta-progress'), onMdbWait: on('mdb-wait'),
   audio: { set: (sid, id, lang) => call('audio:set', sid, id, lang) },
   update: { state: () => call('update:state'), check: () => call('update:check'), download: () => call('update:download'), install: () => call('update:install') },
   onUpdate: on('update'),

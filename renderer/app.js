@@ -952,6 +952,7 @@ let t = null;
 function refreshView() { if (S.view === 'library' && $('#grid')) drawGrid(); else if (S.view === 'home' && !S.scanning) homeView(); else if (S.view === 'cleanup' && !S.scanning) cleanupView(); }
 const later = () => { clearTimeout(t); t = setTimeout(refreshView, 400); };
 api.onMeta(d => { if (d.sid !== S.sid) return; const it = S.items.find(i => i.id === d.id); if (it) it.meta = d.meta; later(); });
+api.onMdbWait(secs => { if (secs >= 20) toast(`MDBList asked NNES to slow down. Loading continues by itself in ${secs >= 120 ? Math.round(secs / 60) + ' minutes' : secs + ' seconds'}.`); });
 api.onMetaProgress(p => { if (p.sid !== S.sid) return; S.act.meta = !p.paused && p.done < p.total ? p : null; renderAct(); if (!S.act.meta) later(); });
 api.onProbe(d => { if (d.sid !== S.sid) return; const it = S.items.find(i => i.id === d.id); if (it && d.info) Object.assign(it, d.info); later(); });
 api.onUpdate(renderUpdate);

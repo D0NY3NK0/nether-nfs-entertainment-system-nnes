@@ -56,7 +56,12 @@ async function lookup(get, key, id, type, count = () => {}) {
   if (r.status === 404) return { v: null, s: null };
   throw failure(r, said);
 }
+// "slow down" rather than "no more today": MDBList says stop, but today's allowance is not used up
+const hurried = r => (r.status === 429 || /limit/i.test(String((r.body && (r.body.error || r.body.message || r.body.detail)) || ''))) && !(r.remaining != null && Number(r.remaining) === 0);
 function failure(r, said) {
+  if (hurried(r) && Number(r.remaining) > 0) {
+    return Object.assign(new Error(`MDBList keeps asking NNES to slow down, though ${r.remaining} requests are left today. Press Rescan in a few minutes.`), { stop: true, wait: 3e5 });
+  }
   const limit = r.status === 429 || /limit/i.test(said), refused = r.status === 401 || r.status === 403 || /api ?key/i.test(said);
   const e = new Error(limit ? 'MDBList limit reached' + (said ? ` (${said})` : '') : refused ? 'MDBList does not accept the API key. Check it in Settings.'
     : `MDBList answered with error ${r.status}${said ? ': ' + said : ''}`);
@@ -75,7 +80,26 @@ async function batch(get, key, type, ids, count = () => {}) {
 // store: an object kept on disk by the caller. want() returns what is known now and fetches the rest in the background.
 // Today's requests as MDBList reports them (the whole account, so other apps count too). Resets at 00:00 UTC.
 const today = () => new Date().toISOString().slice(0, 10);
-function make({ store, save, key, send, usage = () => ({}), saveUsage = () => {}, get = defaultGet }) {
+function make({ store, save, key, send, usage = () => ({}), saveUsage = () => {}, get: raw = defaultGet, gap = 0, waits = [], sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
+  // Requests are spaced out (MDBList allows 1000 in 5 minutes). Background loading also waits and tries again when told to slow down.
+  let next = 0;
+  const get = async (url, body) => {
+    const now = Date.now(), at = Math.max(now, next);
+    next = at + gap;
+    if (at > now) await sleep(at - now);
+    return raw(url, body);
+  };
+  const patient = async (url, body) => {
+    let r = await get(url, body);
+    for (const s of waits) {
+      if (!hurried(r)) break;
+      const secs = Math.min(600, Math.max(s, Number(r.retryAfter) || 0));
+      send('mdb-wait', secs);
+      await sleep(secs * 1000);
+      r = await get(url, body);
+    }
+    return r;
+  };
   const quota = () => { const u = usage(); return u.day === today() && u.limit ? { used: u.used, limit: u.limit } : null; };
   const count = r => {
     const limit = Number(r.limit), left = Number(r.remaining);
@@ -109,14 +133,14 @@ function make({ store, save, key, send, usage = () => ({}), saveUsage = () => {}
         try {
           const got = {};
           if (group.length > 1) {
-            const found = await batch(get, key(), type, group, count);
+            const found = await batch(patient, key(), type, group, count);
             for (const i of group) {
               const body = found.get(i);
               if (body) got[i] = keepScore(i, body); else { store()[i] = { v: null, at: Date.now(), ok: 1 }; got[i] = null; }
             }
           } else {
             tried.add(id);
-            const { v, s, t, b } = await lookup(get, key(), id, type, count);
+            const { v, s, t, b } = await lookup(patient, key(), id, type, count);
             store()[id] = v == null ? { v, at: Date.now(), ok: 1, s, t, b } : { v, at: Date.now(), t, b };
             got[id] = v;
           }
@@ -135,22 +159,23 @@ function make({ store, save, key, send, usage = () => ({}), saveUsage = () => {}
       if (queue.size && Date.now() >= pauseUntil) later(6e5);
     } finally { running = false; if (n) save(); status(); }
   }
-  async function ask(path, params) {
+  async function ask(path, params, via = get) {
     if (!key()) throw Object.assign(new Error('Add your MDBList API key in Settings first.'), { stop: true });
-    const r = await get(`https://api.mdblist.com${path}?${new URLSearchParams({ ...params, apikey: key() })}`);
+    const r = await via(`https://api.mdblist.com${path}?${new URLSearchParams({ ...params, apikey: key() })}`);
     count(r);
     const body = r.body || {}, said = String(body.error || body.message || body.detail || '').slice(0, 120);
     if (r.status === 200 && Array.isArray(body.search)) return body.search;
+    if (hurried(r) && Number(r.remaining) > 0) throw failure(r, said);
     const limit = r.status === 429 || /limit/i.test(said);
     throw Object.assign(new Error(limit ? 'MDBList limit reached' + (said ? ` (${said})` : '') : r.status === 401 || r.status === 403 ? 'MDBList does not accept the API key. Check it in Settings.' : `MDBList answered with error ${r.status}${said ? ': ' + said : ''}`), { stop: limit || r.status === 401 || r.status === 403 });
   }
   const idOf = x => (x.ids && (x.ids.imdbid || x.ids.imdb)) || null;
   // everything about one title; the score, trailer and backdrop that come along are kept too, so they cost nothing later
-  async function details(id, type, fuzzy) {
+  async function details(id, type, fuzzy, via = get) {
     if (!/^tt\d{5,10}$/.test(String(id))) throw new Error('Bad IMDb id');
     const order = kind(type) === 'show' ? ['show', 'movie'] : ['movie', 'show'];
     for (const k of order) {
-      const { v, s, t, b, body } = await lookup(get, key(), id, k, count);
+      const { v, s, t, b, body } = await lookup(via, key(), id, k, count);
       if (!body) continue;
       store()[id] = v == null ? { v, at: Date.now(), ok: 1, s, t, b } : { v, at: Date.now(), t, b };
       save(); send('pop', { [id]: v });
@@ -170,14 +195,14 @@ function make({ store, save, key, send, usage = () => ({}), saveUsage = () => {}
           const some = part.slice(i, i + BATCH);
           let found = new Map();
           if (some.length > 1) {
-            try { found = await batch(get, key(), type, [...new Set(some.map(m => m.id))], count); }
+            try { found = await batch(patient, key(), type, [...new Set(some.map(m => m.id))], count); }
             catch (e) { if (e.stop) throw e; }                          // anything else: one by one below
           }
           const got = {};
           for (const m of some) {
             const body = found.get(m.id);
             if (body) { got[m.id] = keepScore(m.id, body); out.set(m.id, toMeta(body, m.fuzzy)); continue; }
-            try { out.set(m.id, await details(m.id, type, m.fuzzy)); }
+            try { out.set(m.id, await details(m.id, type, m.fuzzy, patient)); }
             catch (e) { if (!/does not know/.test(e.message)) throw e; out.set(m.id, null); }
           }
           if (Object.keys(got).length) { save(); send('pop', got); }
@@ -195,7 +220,7 @@ function make({ store, save, key, send, usage = () => ({}), saveUsage = () => {}
       for (const [q, y] of plan) {
         if (spent >= 4) break;                                       // a hard title never costs more than this
         spent++;
-        const hits = (await ask('/search/' + kind(it.type), { query: q, ...(y ? { year: y } : {}) })).filter(idOf);
+        const hits = (await ask('/search/' + kind(it.type), { query: q, ...(y ? { year: y } : {}) }, patient)).filter(idOf);
         loose = loose || hits.find(yearOk) || null;
         for (const x of hits) { const t = tier(x.title, wants); if (t < Infinity && !found.has(idOf(x))) found.set(idOf(x), { ...x, t }); }
         if ([...found.values()].some(x => x.t <= 1 && yearOk(x))) break;
