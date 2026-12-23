@@ -2,6 +2,15 @@
 
 Windows desktop explorer for an NFS media library. Nether-themed, with login, roles (admin / user), multiple servers, filters, posters, IMDb scores and the Rotten Tomatoes audience score (Popcornmeter), real video/audio codecs, subtitle flags and genre colours.
 
+## Accounts and security
+- Passwords need at least 12 characters; common ones are refused. There is no forced expiry.
+- **2FA** (Google Authenticator or similar) and **recovery codes**: click your name at the top right. "Forgot the password" on the sign-in screen uses a recovery code; an admin can also reset another user's password.
+- Five wrong tries start a growing wait.
+- The sign-in protects the app, not the files: anyone with your Windows account can delete `%APPDATA%\NNES\users.json` (that is also the way back in if every admin is locked out), and the server decides by IP address who may read it.
+
+## Help and bug reports
+The **Help** tab holds a short manual and opens pre-filled GitHub issues in your browser.
+
 ## NNES score, trailers and Pick me something
 - **NNES score** (0-100): 60% IMDb rating (times 10) + 40% Popcornmeter. If only one is known it is used alone and marked `*`. Netherite 85+, Diamond 75+, Gold 65+, Iron 50+, Stone below. It can be used for sorting and is included in exports.
 - **Play trailer** opens the trailer in your web browser: the one MDBList lists, otherwise a YouTube search. NNES plays nothing itself.

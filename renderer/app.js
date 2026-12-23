@@ -66,6 +66,16 @@ function playTrailer(it) {
 }
 // "Pick me something": a random title from what the filters show now
 const picked = new Set();
+// the title's backdrop behind its window, dimmed so the text stays readable
+function backdrop(M, it) {
+  const id = it && it.meta && it.meta.imdbId;
+  M.dlg.classList.remove('art'); M.art = id;
+  if (!id) return;
+  api.pop.art(id, it.type === 'show').then(url => {
+    if (!url || M.art !== id) return;                               // another title is showing by now
+    M.dlg.style.setProperty('--art', `url("${url}")`); M.dlg.classList.add('art');
+  }, () => {});
+}
 function pickDialog() {
   const M = openModal(); let cur = null;
   const show = () => {
@@ -73,6 +83,7 @@ function pickDialog() {
     cur = NNES_SCORE.pickOne(list, i => (scoreOf(i.meta) || {}).v, picked);
     if (!cur) return M.set(`${head('Pick me something')}<p class="note">No title matches your filters. Loosen them and try again.</p>`);
     const m = cur.meta || {};
+    backdrop(M, cur);
     M.set(`${head('Tonight: ' + cur.title + (cur.year ? ' (' + cur.year + ')' : ''))}
       <div class="menu"><div class="poster">${m.poster ? `<img referrerpolicy="no-referrer" src="${esc(m.poster)}" alt="">` : `<div class="noposter">${esc(cur.title)}</div>`}</div>
       <div>${m.plot ? `<p class="plot">${esc(m.plot)}</p>` : ''}<div class="genres">${(m.genres || []).map(genreChip).join('')}</div>
@@ -199,13 +210,20 @@ function authScreen(mode) {
   $('#root').innerHTML = `<div class="auth"><div class="authbox">${logo(7)}
     <h1 class="title">NNES</h1><p class="sub">Nether NFS Entertainment System</p>
     <form id="af"><label>Username<input name="u" autocomplete="username" required autofocus></label>
-    <label>Password<input name="p" type="password" autocomplete="current-password" required></label>
-    ${mode === 'setup' ? '<p class="hint">First launch: create the admin account.</p>' : ''}
+    <label>Password<input name="p" type="password" autocomplete="${mode === 'setup' ? 'new-password' : 'current-password'}" required></label>
+    <label id="codebox" hidden>Code from your authenticator app, or a recovery code<input name="code" autocomplete="one-time-code"></label>
+    ${mode === 'setup' ? `<p class="hint">First launch: create the admin account. ${pwHint}</p>` : ''}
     <div class="err" id="ae"></div>
-    <button class="btn primary">${mode === 'setup' ? 'Create admin account' : 'Enter the Nether'}</button></form></div></div>`;
+    <button class="btn primary">${mode === 'setup' ? 'Create admin account' : 'Enter the Nether'}</button>
+    ${mode === 'setup' ? '' : '<button type="button" class="linkbtn" id="forgot">Forgot the password?</button>'}</form></div></div>`;
+  if ($('#forgot')) $('#forgot').onclick = forgotScreen;
   $('#af').onsubmit = async e => {
     e.preventDefault(); const fd = new FormData(e.target);
-    try { S.me = await (mode === 'setup' ? api.setup : api.login)(fd.get('u'), fd.get('p')); await startApp(); }
+    try {
+      const r = await (mode === 'setup' ? api.setup(fd.get('u'), fd.get('p')) : api.login(fd.get('u'), fd.get('p'), fd.get('code') || ''));
+      if (r.need2fa) { $('#codebox').hidden = false; $('#ae').textContent = ''; return $('#codebox input').focus(); }
+      S.me = { name: r.name, role: r.role }; await startApp(); await showNews(); afterSignIn(r);
+    }
     catch (err) { $('#ae').textContent = err.message; }
   };
 }
@@ -223,14 +241,15 @@ async function startApp() {
 function shell() {
   $('#root').innerHTML = `<header class="top">
     <div class="brand">${logo(4)}<div><b>NNES</b><small>Nether NFS Entertainment System</small></div></div>
-    <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="cleanup">Cleanup</button>${isAdmin() ? '<button class="btn" data-v="files">Files</button>' : ''}<button class="btn" data-v="settings">Settings</button></nav>
+    <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="cleanup">Cleanup</button>${isAdmin() ? '<button class="btn" data-v="files">Files</button>' : ''}<button class="btn" data-v="settings">Settings</button><button class="btn" data-v="help">Help</button></nav>
     <div class="status"><div class="act" id="act" hidden>${logo(2, true)}<span id="actt"></span><button class="btn sm" id="stop" title="Stop reading and loading">Stop</button></div><button class="btn upd" id="upd" hidden></button><span id="quota"></span><span id="disk"></span><span id="perm"></span></div>
     <div class="srvbox"><select id="srv" aria-label="Server"></select><button class="btn" id="rescan">Rescan</button></div>
-    <span class="acct"><span class="who">${esc(S.me.name)}<em>${esc(S.me.role)}</em></span><button class="btn" id="out">Log out</button></span></header><main id="view"></main>`;
+    <span class="acct"><button class="who" id="acct" title="My account: password, 2FA, recovery codes">${esc(S.me.name)}<em>${esc(S.me.role)}</em></button><button class="btn" id="out">Log out</button></span></header><main id="view"></main>`;
   document.querySelectorAll('nav [data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
   $('#srv').onchange = e => { S.sid = e.target.value; localStorage.setItem('sid', S.sid); loadLib(false); };
   $('#rescan').onclick = () => S.sid && loadLib(true);
   $('#stop').onclick = stopWork;
+  $('#acct').onclick = () => accountDialog(false);
   $('#out').onclick = async () => { await api.logout(); S.me = null; authScreen('login'); };
   if (isAdmin()) { $('#upd').onclick = updateDialog; api.update.state().then(renderUpdate, () => {}); }
   fillServerSelect();
@@ -251,6 +270,7 @@ function go(v) {
 function render() {
   document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
   const v = $('#view'); if (!v) return;
+  if (S.view === 'help') return helpView();
   if (S.view === 'settings') return settingsView();
   if (S.view === 'files') return isAdmin() ? filesView() : go('home');
   if (!S.servers.length) {
@@ -527,9 +547,9 @@ async function settingsView() {
     <p class="note wide" data-only="nfs">NFS has no passwords. The server decides by this PC's IP address (its export list) and by the user and group ID NNES claims. Leave both at 0 unless the folder is not readable by everyone; run <code>id username</code> on the server to find a user's IDs. Kerberos (sec=krb5) is not supported.</p>
     <label class="wide">Read codecs, audio and embedded subtitles<select name="probe">${opt('probe', 'client', 'Yes, with MediaInfo (reads only the start of each file)')}${opt('probe', 'off', 'No, guess from file names')}</select></label>
     <div class="acts wide"><button class="btn primary">Save server</button>${e ? '<button type="button" class="btn" data-act="cancel">Cancel</button>' : ''}</div></form></section>
-  <section class="panel"><h2>Users</h2>${users.map(u => `<div class="row"><div class="grow"><b>${esc(u.name)}</b> <small>${esc(u.role)}</small></div>
-    ${u.name === S.me.name ? '' : `<button class="btn sm danger" data-act="deluser" data-id="${esc(u.name)}">Delete</button>`}</div>`).join('')}
-    <form id="uf" class="form" style="margin-top:14px"><label>Username<input name="n" required></label><label>Password<input name="p" type="password" required minlength="6"></label>
+  <section class="panel"><h2>Users</h2>${users.map(u => `<div class="row"><div class="grow"><b>${esc(u.name)}</b> <small>${esc(u.role)}${u.twoFactor ? ' &middot; 2FA' : ''}</small></div>
+    ${u.name === S.me.name ? '' : `<button class="btn sm" data-act="resetuser" data-id="${esc(u.name)}" title="Set a temporary password and switch off 2FA">Reset password</button><button class="btn sm danger" data-act="deluser" data-id="${esc(u.name)}">Delete</button>`}</div>`).join('')}
+    <form id="uf" class="form" style="margin-top:14px"><label>Username<input name="n" required></label><label>Password<input name="p" type="password" autocomplete="new-password" required minlength="12" title="At least 12 characters"></label>
     <label>Role<select name="r"><option value="user">user (read-only)</option><option value="admin">admin</option></select></label>
     <div class="acts" style="align-self:end;margin:0"><button class="btn primary">Add user</button></div></form></section>
   <h2 class="grp">Appearance and languages</h2>
@@ -689,6 +709,12 @@ async function settingsView() {
         case 'delsrv': if (!confirm('Delete this server from NNES? Your files are not touched.')) return;
           await api.servers.del(id); S.servers = await api.servers.list(); if (S.sid === id) { S.sid = S.servers[0] ? S.servers[0].id : null; S.items = []; }
           fillServerSelect(); return settingsView();
+        case 'resetuser': {
+          const M = openModal(); M.set(`${head('Reset password: ' + id)}<p class="note">${esc(id)} signs in with this temporary password and then chooses a new one. Their 2FA is switched off. ${pwHint}</p>
+            <form class="form"><label class="wide">Temporary password<input name="p" type="password" autocomplete="new-password" minlength="12" required></label><div class="acts wide"><button class="btn primary">Reset</button></div></form>`);
+          M.dlg.addEventListener('submit', async e => { e.preventDefault(); try { await api.users.reset(id, new FormData(e.target).get('p')); M.close(); toast('Password reset for ' + id); settingsView(); } catch (err) { toast(err.message, true); } });
+          return;
+        }
         case 'deluser': if (!confirm('Delete user ' + id + '?')) return; await api.users.del(id); return settingsView();
         case 'clearcache': await api.settings.clearCache(); return toast('Cache cleared. Rescan to fetch posters and ratings again.');
         case 'clearprobe': await api.settings.clearProbe(); return toast('Cache cleared. Rescan to read media info again.');
@@ -698,14 +724,15 @@ async function settingsView() {
 }
 
 /* ---------- shared dialog ---------- */
-function openModal(html) {
+function openModal(html, sticky) {
   const m = document.createElement('div'); m.className = 'modal';
   m.innerHTML = `<div class="dlg" role="dialog" aria-modal="true">${html || ''}</div>`;
   document.body.appendChild(m);
-  const key = e => { if (e.key === 'Escape') close(); };
+  const key = e => { if (e.key === 'Escape' && !sticky) close(); };
   const close = () => { m.remove(); document.removeEventListener('keydown', key); };
   document.addEventListener('keydown', key);
-  m.addEventListener('mousedown', e => { if (e.target === m) close(); });
+  m.addEventListener('mousedown', e => { if (e.target === m && !sticky) close(); });
+  m.addEventListener('click', e => { if (e.target.closest('[data-do="close"]')) close(); });   // every dialog's Close button
   return { m, dlg: m.firstChild, close, set: h => { m.firstChild.innerHTML = h; } };
 }
 
@@ -850,6 +877,7 @@ function itemMenu(id) {
       close: M.close, back: main, imdb: () => api.meta.imdb(m.imdbId).catch(err => toast(err.message, true)), assist: () => { M.close(); assistOpen(id); }, files: () => { M.close(); FM.sid = S.sid; FM.dir = loc.kind === 'folder' ? loc.path : loc.path.split('/').slice(0, -1).join('/'); go('files'); } })[d.dataset.do]();
   });
   main();
+  backdrop(M, it);
   if (m.found && (!m.full || (!m.title && !m.titleTried)) && m.imdbId) {    // cast, director and plot: one OMDb request the first time, cached after that
     api.meta.more(S.sid, id).then(r => { if (r) it.meta = r; }, err => { more.state = 'error'; more.msg = 'Cast not loaded: ' + err.message; })
       .then(() => { if (M.dlg.querySelector('#morest')) main(); });

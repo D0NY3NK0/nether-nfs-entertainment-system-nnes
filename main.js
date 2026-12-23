@@ -25,11 +25,6 @@ const send = (ch, d) => { if (win && !win.isDestroyed()) win.webContents.send(ch
 
 /* ---------- auth ---------- */
 const hashPw = (pw, salt) => crypto.scryptSync(pw, salt, 64);
-const mkUser = (name, pw, role) => {
-  const salt = crypto.randomBytes(16).toString('hex');
-  return { name, role, salt, hash: hashPw(pw, salt).toString('hex') };
-};
-
 /* H(channel, level, fn): level = null (public) | 'user' (logged in) | 'admin'. Enforced here, not in the UI. */
 function H(ch, level, fn) {
   ipcMain.handle(ch, async (_e, ...a) => {
@@ -41,31 +36,111 @@ function H(ch, level, fn) {
   });
 }
 
-H('auth:status', null, () => ({ hasUsers: rd('users.json', []).length > 0, me: session }));
+/* accounts live in users.json on this PC. Passwords: scrypt. Authenticator secrets: encrypted with the Windows account when possible. */
+const AU = require('./auth'), QR = require('./qr');
+const users = () => rd('users.json', []);
+const findUser = (us, name) => us.find(x => x.name.toLowerCase() === String(name).toLowerCase());
+const throttle = AU.makeThrottle(() => mem('throttle.json'), () => flush('throttle.json'));
+const canSeal = () => { try { return !!safeStorage && safeStorage.isEncryptionAvailable(); } catch { return false; } };
+const seal = s => (canSeal() ? { enc: true, v: safeStorage.encryptString(s).toString('base64') } : { enc: false, v: s });
+const unseal = o => (o.enc ? safeStorage.decryptString(Buffer.from(o.v, 'base64')) : o.v);
+const rightPassword = (u, pw) => {
+  const h = hashPw(String(pw), u ? u.salt : 'x'.repeat(32));       // same work whether the user exists or not
+  return !!u && crypto.timingSafeEqual(h, Buffer.from(u.hash, 'hex'));
+};
+const setPassword = (u, pw) => { const bad = AU.passwordProblem(pw, u.name); if (bad) throw new Error(bad); u.salt = crypto.randomBytes(16).toString('hex'); u.hash = hashPw(pw, u.salt).toString('hex'); delete u.mustChange; };
+const newUser = (name, pw, role) => { if (!/^[\w.-]{2,32}$/.test(name || '')) throw new Error('Username: 2-32 letters, digits, . _ -'); const u = { name, role }; setPassword(u, pw); return u; };
+// a code from the authenticator app, or one of the recovery codes; changes u, the caller saves
+function secondFactor(u, code) {
+  const step = AU.checkTotp(unseal(u.totp), code, u.totp.last || 0);
+  if (step) { u.totp.last = step; return true; }
+  const left = AU.useRecovery(u.recovery, code);
+  if (left) { u.recovery = left; return true; }
+  return false;
+}
+const signIn = (u, extra = {}) => { session = { name: u.name, role: u.role }; return { ...session, mustChange: !!u.mustChange, ...extra }; };
+
+H('auth:status', null, () => ({ hasUsers: users().length > 0, me: session }));
 H('auth:setup', null, (name, pw) => {
-  if (rd('users.json', []).length) throw new Error('Setup already done');
-  if (!/^[\w.-]{2,32}$/.test(name || '')) throw new Error('Username: 2-32 letters, digits, . _ -');
-  if ((pw || '').length < 6) throw new Error('Password needs at least 6 characters');
-  wr('users.json', [mkUser(name, pw, 'admin')]);
-  return (session = { name, role: 'admin' });
+  if (users().length) throw new Error('Setup already done');
+  const u = newUser(name, pw, 'admin'), r = AU.newRecoveryCodes();
+  u.recovery = r.hashes; wr('users.json', [u]);
+  mem('seen.json')[u.name] = VERSION; flush('seen.json');               // nothing is "new" on a first launch
+  return signIn(u, { recoveryCodes: r.codes });
 });
-H('auth:login', null, (name, pw) => {
-  const u = rd('users.json', []).find(x => x.name.toLowerCase() === String(name).toLowerCase());
-  const salt = u ? u.salt : 'x'.repeat(32);
-  const h = hashPw(String(pw), salt);
-  if (!u || !crypto.timingSafeEqual(h, Buffer.from(u.hash, 'hex'))) throw new Error('Wrong username or password');
-  return (session = { name: u.name, role: u.role });
+H('auth:login', null, (name, pw, code) => {
+  throttle.check(name);
+  const us = users(), u = findUser(us, name);
+  if (!rightPassword(u, pw)) { throttle.fail(name); throw new Error('Wrong username or password'); }
+  if (u.totp) {
+    if (!code) return { need2fa: true };
+    if (!secondFactor(u, code)) { throttle.fail(name); throw new Error('That code is not right. Check the time on your phone and PC.'); }
+    wr('users.json', us);
+  }
+  throttle.ok(name);
+  // accounts made before the stronger rules keep working, with a reminder
+  return signIn(u, { weak: !!AU.passwordProblem(pw, u.name), noCodes: !(u.recovery || []).length });
+});
+H('auth:forgot', null, (name, code, pw) => {
+  throttle.check(name);
+  const us = users(), u = findUser(us, name), left = u && AU.useRecovery(u.recovery, code);
+  if (!left) { throttle.fail(name); throw new Error('That user name and recovery code do not match'); }
+  setPassword(u, pw); u.recovery = left; wr('users.json', us); throttle.ok(name);
+  return { left: left.length };
+});
+/* Help: what's-new bookkeeping per user, and a pre-filled GitHub issue (the person submits it themselves; no token in the app) */
+const VERSION = require('./package.json').version, REPO = 'D0NY3NK0/nether-nfs-entertainment-system-nnes';
+H('help:seen', 'user', () => ({ version: VERSION, seen: (mem('seen.json')[session.name] || null) }));
+H('help:mark-seen', 'user', () => { mem('seen.json')[session.name] = VERSION; flush('seen.json'); return true; });
+H('help:report', 'user', async (kind, title, text) => {
+  title = String(title || '').trim().slice(0, 100); text = String(text || '').trim().slice(0, 3000);
+  if (!title || !text) throw new Error('Write a title and a few details');
+  const body = `${text}\n\n---\nNNES ${VERSION}, ${process.platform} ${require('os').release()}`;
+  await shell.openExternal(`https://github.com/${REPO}/issues/new?` + new URLSearchParams({ title: (kind === 'idea' ? '[Suggestion] ' : '[Bug] ') + title, body }));
+  return true;
 });
 H('auth:logout', null, () => { session = null; return true; });
 
-H('users:list', 'admin', () => rd('users.json', []).map(u => ({ name: u.name, role: u.role })));
+/* my own account: every role */
+const me = () => { const us = users(), u = findUser(us, session.name); if (!u) throw new Error('This account no longer exists'); return { us, u }; };
+const confirmMe = (u, pw) => { throttle.check(u.name); if (!rightPassword(u, pw)) { throttle.fail(u.name); throw new Error('The current password is not right'); } throttle.ok(u.name); };
+let pending2fa = null;
+H('account:info', 'user', () => { const { u } = me(); return { name: u.name, role: u.role, twoFactor: !!u.totp, codesLeft: (u.recovery || []).length, mustChange: !!u.mustChange }; });
+H('account:password', 'user', (current, next) => {
+  const { us, u } = me(); confirmMe(u, current);
+  if (current === next) throw new Error('Choose a password different from the current one');
+  setPassword(u, next); wr('users.json', us); return true;
+});
+H('account:codes', 'user', pw => { const { us, u } = me(); confirmMe(u, pw); const r = AU.newRecoveryCodes(); u.recovery = r.hashes; wr('users.json', us); return r.codes; });
+H('account:2fa-start', 'user', pw => {
+  const { u } = me(); confirmMe(u, pw);
+  const secret = AU.newSecret(); pending2fa = { name: u.name, secret };
+  return { secret: secret.match(/.{1,4}/g).join(' '), qr: QR.svg(AU.otpUri(secret, u.name)) };
+});
+H('account:2fa-confirm', 'user', code => {
+  const { us, u } = me();
+  if (!pending2fa || pending2fa.name !== u.name) throw new Error('Start the 2FA setup again');
+  const step = AU.checkTotp(pending2fa.secret, code);
+  if (!step) throw new Error('That code is not right. Check the time on your phone and PC.');
+  const r = AU.newRecoveryCodes();
+  u.totp = { ...seal(pending2fa.secret), last: step }; u.recovery = r.hashes; pending2fa = null; wr('users.json', us);
+  return r.codes;
+});
+H('account:2fa-off', 'user', pw => { const { us, u } = me(); confirmMe(u, pw); delete u.totp; wr('users.json', us); return true; });
+
+H('users:list', 'admin', () => users().map(u => ({ name: u.name, role: u.role, twoFactor: !!u.totp })));
 H('users:add', 'admin', (name, pw, role) => {
-  const us = rd('users.json', []);
-  if (!/^[\w.-]{2,32}$/.test(name || '')) throw new Error('Username: 2-32 letters, digits, . _ -');
-  if ((pw || '').length < 6) throw new Error('Password needs at least 6 characters');
+  const us = users();
   if (!['admin', 'user'].includes(role)) throw new Error('Bad role');
-  if (us.some(u => u.name.toLowerCase() === name.toLowerCase())) throw new Error('User already exists');
-  us.push(mkUser(name, pw, role)); wr('users.json', us); return true;
+  if (findUser(us, name)) throw new Error('User already exists');
+  us.push(newUser(name, pw, role)); wr('users.json', us); return true;
+});
+// an admin helps someone who is locked out: a temporary password, to be changed at the next sign-in; their 2FA is switched off
+H('users:reset', 'admin', (name, pw) => {
+  const us = users(), u = findUser(us, name);
+  if (!u) throw new Error('No such user');
+  if (u.name === session.name) throw new Error('Change your own password under My account');
+  setPassword(u, pw); u.mustChange = true; delete u.totp; wr('users.json', us); throttle.ok(u.name); return true;
 });
 H('users:del', 'admin', name => {
   if (name === session.name) throw new Error('You cannot delete yourself');
@@ -402,6 +477,7 @@ H('trailer:open', 'user', async (title, year, show, imdbId) => {
   await shell.openExternal(url);
   return { found: !!known };
 });
+H('pop:art', 'user', (id, show) => popcorn.art(id, !!show));
 H('pop:site', 'user', () => shell.openExternal('https://mdblist.com/').then(() => true));
 
 // Assist: manual search and choice (admin only). Choices are stored per library item and survive rescans.

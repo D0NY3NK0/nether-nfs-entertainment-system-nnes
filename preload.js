@@ -10,12 +10,19 @@ const on = ch => cb => ipcRenderer.on(ch, (_e, d) => cb(d));
 contextBridge.exposeInMainWorld('api', {
   status: () => call('auth:status'),
   setup: (u, p) => call('auth:setup', u, p),
-  login: (u, p) => call('auth:login', u, p),
+  login: (u, p, code) => call('auth:login', u, p, code),
+  forgot: (u, code, p) => call('auth:forgot', u, code, p),
+  account: {
+    info: () => call('account:info'), password: (a, b) => call('account:password', a, b), codes: p => call('account:codes', p),
+    start2fa: p => call('account:2fa-start', p), confirm2fa: c => call('account:2fa-confirm', c), off2fa: p => call('account:2fa-off', p)
+  },
   logout: () => call('auth:logout'),
+  help: { seen: () => call('help:seen'), markSeen: () => call('help:mark-seen'), report: (kind, title, text) => call('help:report', kind, title, text) },
   users: {
     list: () => call('users:list'),
     add: (n, p, r) => call('users:add', n, p, r),
-    del: n => call('users:del', n)
+    del: n => call('users:del', n),
+    reset: (n, p) => call('users:reset', n, p)
   },
   servers: {
     list: () => call('servers:list'),
@@ -26,7 +33,7 @@ contextBridge.exposeInMainWorld('api', {
     status: id => call('servers:status', id)
   },
   torrents: (on, accepted) => call('torrents:set', on, accepted),
-  pop: { get: list => call('pop:get', list), site: () => call('pop:site'), check: (id, show) => call('pop:check', id, show), quota: () => call('pop:quota') },
+  pop: { get: list => call('pop:get', list), site: () => call('pop:site'), check: (id, show) => call('pop:check', id, show), quota: () => call('pop:quota'), art: (id, show) => call('pop:art', id, show) },
   trailer: (title, year, show, imdbId) => call('trailer:open', title, year, show, imdbId),
   onPop: on('pop'),
   onPopStatus: on('pop-status'),

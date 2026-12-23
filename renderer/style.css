@@ -339,3 +339,13 @@ main{padding-top:0}.bar{margin-top:0}
 .bin h3{margin:14px 0 6px;font-size:13px}.bin .cand input[type=checkbox]{width:auto;flex:none}.bin input.nn{width:100%;margin-top:4px}
 .bin label.cand{display:flex;flex-direction:row;align-items:center;gap:10px;margin:0 0 6px;text-align:left}.bin .cand .grow{flex:1;min-width:0}
 .fmbar .sep{width:2px;align-self:stretch;background:var(--line);margin:0 4px}
+
+/* accounts and help */
+button.who{background:none;border:0;cursor:pointer;font:inherit;color:inherit;text-decoration:underline dotted}
+.linkbtn{background:none;border:0;color:var(--mut);text-decoration:underline;cursor:pointer;font:inherit;font-size:12px}
+.codes{font-size:16px;letter-spacing:2px;column-count:2;background:var(--edge);padding:12px;user-select:all}
+.qr{text-align:center;margin:12px 0}.key{letter-spacing:1px;user-select:all}
+#view details{margin:0 0 8px}#view details p{margin:6px 0 10px;line-height:1.5}
+textarea{font:inherit;resize:vertical;width:100%;background:var(--edge);color:inherit;border:3px solid var(--line);padding:8px}
+.dlg.art{background:linear-gradient(color-mix(in srgb,var(--brick) 72%,transparent),color-mix(in srgb,var(--brick) 93%,transparent) 75%),var(--art) center top/cover var(--brick)}
+#codebox[hidden]{display:none}
