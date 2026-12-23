@@ -1,7 +1,7 @@
 {
   "name": "nnes",
   "productName": "NNES",
-  "version": "1.27.0",
+  "version": "1.28.0",
   "description": "Nether NFS Entertainment System - NFS media library explorer",
   "main": "main.js",
   "scripts": {
@@ -30,6 +30,8 @@
       "nfs.js",
       "match.js",
       "mdblist.js",
+      "platforms.js",
+      "translate.js",
       "tmdb.js",
       "auth.js",
       "qr.js",

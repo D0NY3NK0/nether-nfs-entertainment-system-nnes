@@ -256,6 +256,8 @@ H('settings:set', 'admin', s => {
   delete next.omdbKey; delete next.omdbLimit;                      // OMDb is no longer used
   if (s.mdbKey !== undefined) next.mdbKey = cleanKey(s.mdbKey);
   if (s.tmdbKey !== undefined) next.tmdbKey = cleanKey(s.tmdbKey);
+  if (s.trKey !== undefined) next.trKey = cleanKey(s.trKey);
+  if (s.trRegion !== undefined) next.trRegion = String(s.trRegion).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40);
   if (/^[A-Za-z]{2}$/.test(s.tmdbRegion || '')) next.tmdbRegion = s.tmdbRegion.toUpperCase();
   if (['on', 'off'].includes(s.updateAuto)) next.updateAuto = s.updateAuto;
   if (['stable', 'beta'].includes(s.updateChannel)) next.updateChannel = s.updateChannel;
@@ -486,6 +488,39 @@ H('pop:site', 'user', () => shell.openExternal('https://mdblist.com/').then(() =
 const TM = require('./tmdb');
 const tmdb = TM.make({ key: () => rd('settings.json', {}).tmdbKey || '', store: () => mem('tmdb.json'), save: () => flush('tmdb.json') });
 const region = () => rd('settings.json', {}).tmdbRegion || 'HR';
+/* Platform and collection of each title, from TMDB, loaded in the background and kept for 30 days. */
+const infoQueue = new Set();
+let infoRunning = false;
+const infoFresh = id => { const e = mem('titleinfo.json')[id]; return !!e && e.region === region() && Date.now() - e.at < 30 * 864e5; };
+async function infoWork() {
+  if (infoRunning) return;
+  infoRunning = true;
+  let n = 0, bad = 0, batch = {};
+  const tell = () => { if (Object.keys(batch).length) { send('info', batch); batch = {}; flush('titleinfo.json'); flush('tmdb.json'); } };
+  try {
+    for (const id of infoQueue) {
+      if (!rd('settings.json', {}).tmdbKey) break;
+      try {
+        const e = { ...(await tmdb.info(id, region())), region: region(), at: Date.now() };
+        mem('titleinfo.json')[id] = batch[id] = e; bad = 0;
+      } catch (e) { if (++bad >= 5 || /API key/.test(e.message)) { send('info-error', e.message); break; } await new Promise(r => setTimeout(r, 2000)); }
+      infoQueue.delete(id);
+      if (++n % 20 === 0) tell();
+      await new Promise(r => setTimeout(r, 80));
+    }
+  } finally { infoRunning = false; tell(); }
+}
+H('info:get', 'user', ids => {
+  const out = {}, hasKey = !!rd('settings.json', {}).tmdbKey;
+  for (const id of Array.isArray(ids) ? ids.slice(0, 20000) : []) {
+    if (!/^tt\d{5,10}$/.test(String(id))) continue;
+    if (mem('titleinfo.json')[id]) out[id] = mem('titleinfo.json')[id];      // an older entry is shown while it is renewed
+    if (hasKey && !infoFresh(id)) infoQueue.add(id);
+  }
+  if (infoQueue.size) infoWork();
+  return { info: out, hasKey, region: region() };
+});
+H('collection:get', 'user', async id => { const c = await tmdb.collection(id); flush('tmdb.json'); return c; });
 H('coming:list', 'user', async (tab, month) => {
   const r = tab === 'cinemas' ? await tmdb.cinemas(region()) : tab === 'premieres' ? await tmdb.premieres() : await tmdb.calendar(String(month), region());
   flush('tmdb.json'); return r;
@@ -1088,6 +1123,36 @@ async function osToken(c) {            // the login token lasts about a day; ren
   return null;                          // anonymous: counts against the API key's own (smaller) limit
 }
 const noteQuota = (st, r) => { if (r.remaining != null) st.remaining = r.remaining; if (r.resetAt) st.resetAt = r.resetAt; flush('subq.json'); };
+
+/* ---------- subtitle translation (Microsoft Translator, the person's own key) ---------- */
+const tr = require('./translate');
+const trMonth = () => new Date().toISOString().slice(0, 7);
+const trUsed = () => { const u = rd('translate.json', {}); return u.month === trMonth() ? u.used : 0; };
+let trBusy = false;
+H('translate:status', 'admin', () => ({ hasKey: !!rd('settings.json', {}).trKey, used: trUsed(), limit: tr.FREE, targets: tr.TARGETS }));
+H('translate:run', 'admin', async (sid, rel, to) => {
+  const set = rd('settings.json', {});
+  if (!set.trKey) throw new Error('Add your Microsoft Translator key in Settings first.');
+  if (!tr.TARGETS.some(t => t[0] === to)) throw new Error('Unknown language');
+  const s = rd('servers.json', []).find(x => x.id === sid);
+  const path_ = segs(rel).join('/');
+  if (!s || !/\.srt$/i.test(path_)) throw new Error('Select one .srt subtitle');
+  needWrite(sid);
+  if (trBusy) throw new Error('Another translation is still running');
+  const out = join(dirOf(path_), tr.nameFor(baseOf(path_), to));
+  trBusy = true;
+  try {
+    const data = await withFs(s, async f => { if (await f.exists(out)) throw new Error('"' + baseOf(out) + '" already exists. Rename or delete it first.'); return f.readFile(path_); });
+    const cues = tr.parseSrt(OS.decodeSub(data));
+    if (!cues.length) throw new Error('No subtitle lines were found in this file');
+    const size = tr.sizeOf(cues);
+    if (trUsed() + size > tr.FREE) throw new Error(`This needs ${size.toLocaleString('en')} characters, and only ${Math.max(0, tr.FREE - trUsed()).toLocaleString('en')} of this month's free allowance are left.`);
+    const done = await tr.translate({ cues, to, key: set.trKey, region: set.trRegion,
+      count: n => wr('translate.json', { month: trMonth(), used: trUsed() + n }), progress: (i, of) => send('translate-progress', { i, of }) });
+    await withFs(s, async f => { await f.writeFile(out, Buffer.from('\ufeff' + tr.buildSrt(done), 'utf8')); await note(f, 'translate', `Translated ${baseOf(path_)} to ${baseOf(out)}`); });
+    return { name: baseOf(out), used: trUsed(), chars: size };
+  } finally { trBusy = false; }
+});
 
 H('sub:status', 'admin', () => { const set = rd('settings.json', {}); return { configured: !!set.osKey, quota: subQuota(), canRemember: canRemember(), remembered: !!set.osPassEnc, user: set.osUser || '' }; });
 H('sub:test', 'admin', async () => {          // free: no download is spent

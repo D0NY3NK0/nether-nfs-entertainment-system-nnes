@@ -10,6 +10,8 @@ const on = ch => cb => ipcRenderer.on(ch, (_e, d) => cb(d));
 contextBridge.exposeInMainWorld('api', {
   zoom: f => webFrame.setZoomFactor(Math.min(1.5, Math.max(1, Number(f) || 1))),
   status: () => call('auth:status'),
+  titleInfo: ids => call('info:get', ids), collection: id => call('collection:get', id), onTitleInfo: on('info'), onTitleInfoError: on('info-error'),
+  translate: { status: () => call('translate:status'), run: (sid, rel, to) => call('translate:run', sid, rel, to), onProgress: on('translate-progress') },
   setup: (u, p) => call('auth:setup', u, p),
   login: (u, p, code) => call('auth:login', u, p, code),
   forgot: (u, code, p) => call('auth:forgot', u, code, p),

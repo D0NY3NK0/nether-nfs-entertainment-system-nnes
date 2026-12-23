@@ -373,3 +373,11 @@ textarea{font:inherit;resize:vertical;width:100%;background:var(--edge);color:in
 .sizes{display:flex;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap}.sizes .on{outline:2px solid var(--accent,#ffaa00)}
 /* large text in a small window: the menu gets its own row */
 @media (max-width:1180px){.top{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"brand acct" "nav nav" "status srv"}.top nav{flex-wrap:wrap}}
+/* collections */
+.colrow{display:flex;gap:10px;overflow-x:auto;padding-bottom:8px}
+.colitem{flex:0 0 130px;display:flex;flex-direction:column;gap:4px;text-align:left;background:none;border:2px solid var(--line);padding:4px;color:inherit;font:inherit;cursor:pointer}
+.colitem img,.colitem .noposter{width:100%;aspect-ratio:2/3;object-fit:cover;display:flex;align-items:center;justify-content:center}
+.colitem b{font-size:12px}.colitem small{font-size:11px;opacity:.75}
+.colitem.miss{opacity:.45;border-style:dashed;cursor:default}.colitem.miss img{filter:grayscale(1)}
+.fpnote{font-size:11px;opacity:.7;width:100%}
+.plat small{opacity:.7}

@@ -1,6 +1,9 @@
 'use strict';
 /* What the "What's new" window shows. Newest first; add an entry with every release. */
 window.NNES_CHANGES = [
+  { v: '1.28.0', items: ['Platform filter in the Library: who made a title and where it streams in your country (needs a TMDB key).',
+    'Collections tab: film series with what you have, what is missing and the marathon length.',
+    'Files: Translate subtitle, with your own free Microsoft Translator key.'] },
   { v: '1.27.0', items: ['Installs for all users into Program Files, with DonYenko as publisher.',
     'Windows no longer close when you click beside them: use Close, Cancel or Esc.',
     'Rename and New folder say which characters are not allowed, and stay open.',

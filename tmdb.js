@@ -3,6 +3,7 @@
    missing episodes. Answers are kept for a while so that opening a tab twice costs nothing. */
 const https = require('https');
 const DAY = 864e5;
+const { platforms } = require('./platforms');
 
 const defaultGet = (url, headers) => new Promise((res, rej) => {
   https.get(url, { timeout: 12000, headers: { 'User-Agent': 'NNES', Accept: 'application/json', ...headers } }, r => {
@@ -19,11 +20,11 @@ function make({ key, store, save, get = defaultGet, now = Date.now }) {
     const k = String(key() || '');
     if (!k) throw new Error('Add your TMDB API key in Settings first.');
     const q = new URLSearchParams(params).toString(), id = path + '?' + q, hit = store()[id];
-    if (hit && now() - hit.at < keep) return hit.v;
+    if (keep && hit && now() - hit.at < keep) return hit.v;
     const token = k.startsWith('eyJ');                    // TMDB hands out both a short key and a long "read access token"
     const r = await get(`https://api.themoviedb.org/3${path}?${q}${token ? '' : (q ? '&' : '') + 'api_key=' + encodeURIComponent(k)}`, token ? { Authorization: 'Bearer ' + k } : {});
     if (r.status !== 200 || !r.body) throw new Error(r.status === 401 ? 'TMDB does not accept the API key. Check it in Settings.' : r.status === 429 ? 'TMDB asks to slow down. Try again in a minute.' : 'TMDB answered with error ' + r.status);
-    store()[id] = { at: now(), v: r.body };
+    if (keep) store()[id] = { at: now(), v: r.body };         // keep 0: the caller stores only what it needs
     return r.body;
   }
   // only what is used is worth keeping on disk
@@ -45,6 +46,19 @@ function make({ key, store, save, get = defaultGet, now = Date.now }) {
     const crew = (d.credits || {}).crew || [], uniq = a => [...new Set(a)];
     return { cast, directors: uniq(f.show ? (d.created_by || []).map(x => x.name) : crew.filter(x => x.job === 'Director').map(x => x.name)),
       writers: uniq(crew.filter(x => x.department === 'Writing').map(x => x.name)).slice(0, 4) };
+  }
+  // everything the Library needs about one title, in two requests; the caller keeps the result
+  async function info(imdbId, region) {
+    const f = await find(imdbId);
+    if (!f) return { none: true };
+    const d = await call(`/${f.show ? 'tv' : 'movie'}/${f.id}`, { append_to_response: 'watch/providers' }, 0);
+    const c = d.belongs_to_collection;
+    return { id: f.id, show: f.show, ...platforms(d, f.show, region), collection: c ? { id: c.id, name: c.name } : null, runtime: d.runtime || null };
+  }
+  // the released films of one collection, in release order
+  async function collection(id) {
+    const d = await call('/collection/' + Number(id), {}, 7 * DAY), today = new Date(now()).toISOString().slice(0, 10);
+    return { name: d.name || '', parts: (d.parts || []).map(x => card(x, false)).filter(x => x.date && x.date <= today).sort((a, b) => a.date.localeCompare(b.date)) };
   }
   const list = async (path, params, show) => ((await call(path, params)).results || []).map(x => card(x, show)).filter(x => x.title);
   const cinemas = region => list('/movie/now_playing', { region, page: 1 }, false);
@@ -82,7 +96,7 @@ function make({ key, store, save, get = defaultGet, now = Date.now }) {
     return { id: f.id, name: d.name, status: d.status, last: d.last_episode_to_air || null, next: d.next_episode_to_air || null,
       seasons: (d.seasons || []).filter(s => s.season_number > 0).map(s => ({ n: s.season_number, count: s.episode_count })) };
   }
-  return { poster, credits, cinemas, premieres, calendar, series };
+  return { info, collection, poster, credits, cinemas, premieres, calendar, series };
 }
 
 /* ---------- which episodes are here ---------- */

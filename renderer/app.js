@@ -251,7 +251,7 @@ async function startApp() {
 function shell() {
   $('#root').innerHTML = `<header class="top">
     <div class="brand">${logo(4)}<div><b>NNES <span class="ver">${S.version ? 'v' + esc(S.version) : ''}</span></b><small>Nether NFS Entertainment System</small></div></div>
-    <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="cleanup">Cleanup</button>${isAdmin() ? '<button class="btn" data-v="files">Files</button>' : ''}<button class="btn" data-v="coming">Coming soon</button><button class="btn" data-v="settings">Settings</button><button class="btn" data-v="help">Help</button></nav>
+    <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="collections">Collections</button><button class="btn" data-v="cleanup">Cleanup</button>${isAdmin() ? '<button class="btn" data-v="files">Files</button>' : ''}<button class="btn" data-v="coming">Coming soon</button><button class="btn" data-v="settings">Settings</button><button class="btn" data-v="help">Help</button></nav>
     <div class="status"><div class="act" id="act" hidden>${logo(2, true)}<span id="actt"></span><button class="btn sm" id="stop" title="Stop reading and loading">Stop</button></div><button class="btn upd" id="upd" hidden></button><span id="popquota"></span><span id="disk"></span><span id="perm"></span></div>
     <div class="srvbox"><select id="srv" aria-label="Server"></select><button class="btn" id="rescan">Rescan</button></div>
     <span class="acct"><button class="who" id="acct" title="My account: password, 2FA, recovery codes">${esc(S.me.name)}<em>${esc(S.me.role)}</em></button><button class="btn" id="out">Log out</button></span></header><main id="view"></main>`;
@@ -280,6 +280,7 @@ function go(v) {
 function render() {
   document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
   const v = $('#view'); if (!v) return;
+  if (S.view === 'collections') return collectionsView();
   if (S.view === 'help') return helpView();
   if (S.view === 'coming') return comingView();
   if (S.view === 'settings') return settingsView();
@@ -469,6 +470,7 @@ function filtered() {
     if (q && !(it.title.toLowerCase().includes(q) || String(it.year || '').includes(q) || g.join(' ').toLowerCase().includes(q))) return false;
     if (f.genre !== 'all' && !g.includes(f.genre)) return false;
     if (f.quality !== 'all' && it.quality !== f.quality) return false;
+    if (!onPlatform(it)) return false;
     if (f.sub === 'none' && !lacksSubs(it)) return false;
     if (f.sub !== 'all' && f.sub !== 'none' && !it.subs.includes(f.sub)) return false;
     return true;
@@ -486,16 +488,19 @@ function libraryView() {
     ${sel('ft', 'Type', [['all', 'All'], ['movie', 'Movies'], ['show', 'Series']], f.type)}
     ${sel('fg', 'Genre', [['all', 'All genres'], ...genres.map(g => [g, g])], f.genre)}
     ${sel('fqq', 'Quality', [['all', 'Any'], ['4K', '4K'], ['1080p', '1080p'], ['720p', '720p'], ['SD', 'SD']], f.quality)}
+    <label>Platform<select id="fp"></select></label>
     ${sel('fs', 'Subtitles', [['all', 'Any'], ...mySubs().map(k => [k, LANGS.name(k)]), ['none', 'None']], f.sub)}
     ${sel('fo', 'Sort by', [['title', 'Title'], ['nnes', 'NNES score'], ['imdb', 'IMDb score'], ['rt', 'Audience score'], ['size', 'Size'], ['year', 'Year']], f.sort)}
-    <button class="btn primary pickme" data-pickme title="A random title from what the filters show">Pick me something</button><span class="count" id="cnt"></span><span class="xport"><button class="btn sm" data-export="csv" title="Save the titles shown here as a spreadsheet file">Export CSV</button><button class="btn sm" data-export="html" title="Save the titles shown here as a web page you can share">Export HTML</button></span></div><div class="grid" id="grid"></div>`;
+    <button class="btn primary pickme" data-pickme title="A random title from what the filters show">Pick me something</button><span class="count" id="cnt"></span><span class="xport"><button class="btn sm" data-export="csv" title="Save the titles shown here as a spreadsheet file">Export CSV</button><button class="btn sm" data-export="html" title="Save the titles shown here as a web page you can share">Export HTML</button></span></div><div class="grid" id="grid"></div><p class="note" id="fpnote"></p>`;
   const bind = (id, key) => $(id).oninput = e => { f[key] = e.target.value; drawGrid(); };
   $('#view').insertAdjacentHTML('beforeend', '<p class="note" id="popstate"></p><p class="note">Audience score: Rotten Tomatoes Popcornmeter. Data via <a href="#" data-mdblist>MDBList</a>.</p>');
-  bind('#fq', 'q'); bind('#ft', 'type'); bind('#fg', 'genre'); bind('#fqq', 'quality'); bind('#fs', 'sub'); bind('#fo', 'sort');
+  bind('#fq', 'q'); bind('#ft', 'type'); bind('#fg', 'genre'); bind('#fqq', 'quality'); bind('#fs', 'sub'); bind('#fo', 'sort'); bind('#fp', 'platform');
+  fillPlatforms(); wantInfo();
   drawGrid();
 }
 function drawGrid() {
   const g = $('#grid'); if (!g) return;
+  wantInfo();
   const a = filtered();
   $('#cnt').textContent = `${a.length} of ${S.items.length} titles`;
   drawPopState();
@@ -577,6 +582,10 @@ async function settingsView() {
     <label class="wide">Country for cinema dates (two letters)<input name="tmdbRegion" maxlength="2" value="${esc(set.tmdbRegion || 'HR')}"></label>
     <p class="note wide brands">${brand('tmdb')} ${TMDB_NOTE}</p>
   </div></section>
+  <section class="panel"><h2>Subtitle translation (Microsoft Translator)</h2><div class="form">
+    <label class="wide">Key<input name="trKey" type="password" autocomplete="off" value="${esc(set.trKey || '')}" placeholder="from your Azure Translator resource"></label>
+    <label>Region<input name="trRegion" autocomplete="off" value="${esc(set.trRegion || '')}" placeholder="for example westeurope"></label>
+    <p class="note wide">Used by Files, Translate subtitle. In the Azure portal create a Translator resource on the free F0 tier (2 million characters a month), then copy its key and region here.</p></div></section>
   <section class="panel"><h2>Subtitles (OpenSubtitles)</h2><div class="form">
     <label class="wide">OpenSubtitles API key (for Find subtitles)<input name="osKey" type="password" autocomplete="off" value="${esc(set.osKey || '')}" placeholder="from opensubtitles.com > API consumers"></label>
     <h3 class="sub">Your account (optional: raises the daily limit from 5 to 20)</h3>
@@ -688,7 +697,7 @@ async function settingsView() {
     document.querySelector(`[data-lpsum="${name}"]`).textContent = keys.length ? keys.map(LANGS.name).join(', ') : 'none';
   });
   $('#gf').onsubmit = async ev => {
-    ev.preventDefault(); try { const v = Object.fromEntries(new FormData(ev.target)); await api.settings.set(v); popAsked.clear(); S.popKey = undefined; S.subLangs = String(v.subLangs || '').split(',').filter(Boolean); S.audioLangs = String(v.audioLangs || '').split(',').filter(Boolean); refreshView(); toast('Settings saved'); toolStatus(); osStatus(); } catch (err) { toast(err.message, true); }
+    ev.preventDefault(); try { const v = Object.fromEntries(new FormData(ev.target)); await api.settings.set(v); popAsked.clear(); INFO.asked.clear(); S.popKey = undefined; S.subLangs = String(v.subLangs || '').split(',').filter(Boolean); S.audioLangs = String(v.audioLangs || '').split(',').filter(Boolean); refreshView(); toast('Settings saved'); toolStatus(); osStatus(); } catch (err) { toast(err.message, true); }
   };
   v.onclick = async ev => {
     const tp = ev.target.closest('[data-theme-pick]'); if (tp) return applyTheme(tp.dataset.themePick, true);
@@ -781,7 +790,7 @@ function itemMenu(id) {
     m = it.meta || {};
     M.set(`${head(it.title + (it.year ? ' (' + it.year + ')' : ''))}
     <div class="menu"><div class="poster">${m.poster ? `<img referrerpolicy="no-referrer" src="${esc(m.poster)}" alt="">` : `<div class="noposter">${esc(it.title)}</div>`}</div>
-    <div>${m.plot ? `<p class="plot">${esc(m.plot)}</p>` : ''}<dl><dt>Type</dt><dd>${it.type === 'show' ? 'Series, ' + it.episodes + ' episodes' : 'Movie'}</dd>
+    <div>${m.plot ? `<p class="plot">${esc(m.plot)}</p>` : ''}${platformLine(it)}<dl><dt>Type</dt><dd>${it.type === 'show' ? 'Series, ' + it.episodes + ' episodes' : 'Movie'}</dd>
       <dt>Matched to</dt><dd>${m.found ? [m.title ? esc(m.title) + (m.year ? ' (' + m.year + ')' : '') : '', m.imdbId ? esc(m.imdbId) : ''].filter(Boolean).join(' &middot; ') + (m.manual ? ' &middot; chosen by hand' : m.fuzzy ? ' &middot; loose match' : '') : 'not matched'}</dd>
       ${m.directors && m.directors.length ? `<dt>${it.type === 'show' ? 'Creator / director' : 'Director'}</dt><dd>${esc(m.directors.join(', '))}</dd>` : ''}
       ${m.cast && m.cast.length ? `<dt>Cast</dt><dd>${esc(m.cast.join(', '))}</dd>` : ''}
