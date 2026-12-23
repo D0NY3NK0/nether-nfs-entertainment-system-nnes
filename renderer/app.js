@@ -202,13 +202,14 @@ function toast(msg, bad) {
 async function boot() {
   applyTheme(ls.get('theme') || 'nether');
   const st = await api.status();
+  S.version = st.version || '';
   if (!st.hasUsers) return authScreen('setup');
   if (st.me) { S.me = st.me; return startApp(); }
   authScreen('login');
 }
 function authScreen(mode) {
   $('#root').innerHTML = `<div class="auth"><div class="authbox">${logo(7)}
-    <h1 class="title">NNES</h1><p class="sub">Nether NFS Entertainment System</p>
+    <h1 class="title">NNES</h1><p class="sub">Nether NFS Entertainment System</p><p class="ver">${S.version ? 'Version ' + esc(S.version) : ''}</p>
     <form id="af"><label>Username<input name="u" autocomplete="username" required autofocus></label>
     <label>Password<input name="p" type="password" autocomplete="${mode === 'setup' ? 'new-password' : 'current-password'}" required></label>
     <label id="codebox" hidden>Code from your authenticator app, or a recovery code<input name="code" autocomplete="one-time-code"></label>
@@ -240,8 +241,8 @@ async function startApp() {
 }
 function shell() {
   $('#root').innerHTML = `<header class="top">
-    <div class="brand">${logo(4)}<div><b>NNES</b><small>Nether NFS Entertainment System</small></div></div>
-    <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="cleanup">Cleanup</button>${isAdmin() ? '<button class="btn" data-v="files">Files</button>' : ''}<button class="btn" data-v="settings">Settings</button><button class="btn" data-v="help">Help</button></nav>
+    <div class="brand">${logo(4)}<div><b>NNES <span class="ver">${S.version ? 'v' + esc(S.version) : ''}</span></b><small>Nether NFS Entertainment System</small></div></div>
+    <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="cleanup">Cleanup</button>${isAdmin() ? '<button class="btn" data-v="files">Files</button>' : ''}<button class="btn" data-v="coming">Coming soon</button><button class="btn" data-v="settings">Settings</button><button class="btn" data-v="help">Help</button></nav>
     <div class="status"><div class="act" id="act" hidden>${logo(2, true)}<span id="actt"></span><button class="btn sm" id="stop" title="Stop reading and loading">Stop</button></div><button class="btn upd" id="upd" hidden></button><span id="quota"></span><span id="disk"></span><span id="perm"></span></div>
     <div class="srvbox"><select id="srv" aria-label="Server"></select><button class="btn" id="rescan">Rescan</button></div>
     <span class="acct"><button class="who" id="acct" title="My account: password, 2FA, recovery codes">${esc(S.me.name)}<em>${esc(S.me.role)}</em></button><button class="btn" id="out">Log out</button></span></header><main id="view"></main>`;
@@ -271,6 +272,7 @@ function render() {
   document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
   const v = $('#view'); if (!v) return;
   if (S.view === 'help') return helpView();
+  if (S.view === 'coming') return comingView();
   if (S.view === 'settings') return settingsView();
   if (S.view === 'files') return isAdmin() ? filesView() : go('home');
   if (!S.servers.length) {
@@ -569,6 +571,11 @@ async function settingsView() {
     <label class="wide">MDBList API key (free at mdblist.com, under Preferences)<input name="mdbKey" type="password" autocomplete="off" value="${esc(set.mdbKey || '')}"></label>
     <p class="note wide">Shows the Rotten Tomatoes Popcornmeter on your titles. A free key allows 1000 lookups a day; scores are kept for 7 days.</p>
     <p class="note wide" id="mnote">${esc(popQuotaText())}</p>
+  </div></section>
+  <section class="panel"><h2>Cast, Coming soon, missing episodes (TMDB, optional)</h2><div class="form">
+    <label class="wide">TMDB API key or read access token (free at themoviedb.org, Settings, API)<input name="tmdbKey" type="password" autocomplete="off" value="${esc(set.tmdbKey || '')}"></label>
+    <label class="wide">Country for cinema dates (two letters)<input name="tmdbRegion" maxlength="2" value="${esc(set.tmdbRegion || 'HR')}"></label>
+    <p class="note wide">${TMDB_NOTE}</p>
   </div></section>
   <section class="panel"><h2>Subtitles (OpenSubtitles)</h2><div class="form">
     <label class="wide">OpenSubtitles API key (for Find subtitles)<input name="osKey" type="password" autocomplete="off" value="${esc(set.osKey || '')}" placeholder="from opensubtitles.com > API consumers"></label>

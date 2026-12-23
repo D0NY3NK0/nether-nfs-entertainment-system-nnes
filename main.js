@@ -60,7 +60,7 @@ function secondFactor(u, code) {
 }
 const signIn = (u, extra = {}) => { session = { name: u.name, role: u.role }; return { ...session, mustChange: !!u.mustChange, ...extra }; };
 
-H('auth:status', null, () => ({ hasUsers: users().length > 0, me: session }));
+H('auth:status', null, () => ({ version: require('./package.json').version, hasUsers: users().length > 0, me: session }));
 H('auth:setup', null, (name, pw) => {
   if (users().length) throw new Error('Setup already done');
   const u = newUser(name, pw, 'admin'), r = AU.newRecoveryCodes();
@@ -256,6 +256,8 @@ H('settings:set', 'admin', s => {
     osKey: cleanKey(s.osKey), osUser, osLimit: parseInt(s.osLimit, 10) || '' };
   const pick = v => [...new Set(String(v).split(',').map(LG.legacy).filter(LG.known))];
   if (s.mdbKey !== undefined) next.mdbKey = cleanKey(s.mdbKey);
+  if (s.tmdbKey !== undefined) next.tmdbKey = cleanKey(s.tmdbKey);
+  if (/^[A-Za-z]{2}$/.test(s.tmdbRegion || '')) next.tmdbRegion = s.tmdbRegion.toUpperCase();
   if (['on', 'off'].includes(s.updateAuto)) next.updateAuto = s.updateAuto;
   if (['stable', 'beta'].includes(s.updateChannel)) next.updateChannel = s.updateChannel;
   if (s.subLangs !== undefined) next.subLangs = pick(s.subLangs);                 // only when the form sent them: the sign-in and Test buttons save a partial form first
@@ -480,6 +482,31 @@ H('trailer:open', 'user', async (title, year, show, imdbId) => {
 H('pop:art', 'user', (id, show) => popcorn.art(id, !!show));
 H('pop:site', 'user', () => shell.openExternal('https://mdblist.com/').then(() => true));
 
+// TMDB: optional, the person's own key
+const TM = require('./tmdb');
+const tmdb = TM.make({ key: () => rd('settings.json', {}).tmdbKey || '', store: () => mem('tmdb.json'), save: () => flush('tmdb.json') });
+const region = () => rd('settings.json', {}).tmdbRegion || 'HR';
+H('coming:list', 'user', async (tab, month) => {
+  const r = tab === 'cinemas' ? await tmdb.cinemas(region()) : tab === 'tv' ? await tmdb.onTv() : await tmdb.calendar(String(month), region());
+  flush('tmdb.json'); return r;
+});
+H('coming:open', 'user', (show, id) => {
+  if (!Number.isInteger(id) || id <= 0) throw new Error('Bad id');
+  return shell.openExternal(`https://www.themoviedb.org/${show ? 'tv' : 'movie'}/${id}`).then(() => true);
+});
+H('coming:missing', 'user', async sid => {
+  getServer(sid);
+  const shows = (scans.get(sid) || []).filter(i => i.type === 'show'), rows = [];
+  let skipped = 0;
+  for (const it of shows) {
+    const meta = metaOf(sid, it), info = meta && meta.imdbId ? await tmdb.series(meta.imdbId) : null;
+    if (!info) { skipped++; continue; }
+    rows.push({ id: it.id, title: it.title, next: info.next, ...TM.missing(info, it._files.vids) });
+  }
+  flush('tmdb.json');
+  return { rows: rows.sort((a, b) => a.title.localeCompare(b.title)), skipped };
+});
+
 // Assist: manual search and choice (admin only). Choices are stored per library item and survive rescans.
 H('meta:search', 'admin', args => { needQuota(); return omdbm.search(omdbKey(), args || {}); });
 H('meta:assign', 'admin', async (sid, itemId, imdbId) => {
@@ -495,7 +522,18 @@ H('meta:more', 'user', async (sid, itemId) => {
   if (!it) throw new Error('Title not found. Rescan and try again.');
   const meta = metaOf(sid, it);
   if (!meta || !meta.imdbId) return meta;
-  if (meta.full && (meta.title || meta.titleTried)) return meta;      // some older saved matches lack the title and year: fetch those once
+  const hasCast = !!(meta.cast && meta.cast.length);
+  if (meta.full && (meta.title || meta.titleTried) && (hasCast || meta.castTried || !rd('settings.json', {}).tmdbKey)) return meta;
+  // cast and director come from TMDB when there is a key for it
+  if (!hasCast && rd('settings.json', {}).tmdbKey) {
+    const c = await tmdb.credits(meta.imdbId); flush('tmdb.json');
+    const extra = { ...(c || {}), full: true, castTried: true, titleTried: true };
+    const ov = mem('overrides.json'), cache = mem('cache.json');
+    if (ov[ovKey(sid, itemId)]) { Object.assign(ov[ovKey(sid, itemId)], extra); flush('overrides.json'); }
+    else if (cache[cacheKey(it)]) { Object.assign(cache[cacheKey(it)], extra); flush('cache.json'); }
+    return metaOf(sid, it);
+  }
+  if (!rd('settings.json', {}).omdbKey) return { ...meta, full: true };
   const k = sid + '|' + itemId;
   if (!moreBusy.has(k)) moreBusy.set(k, (async () => {
     needQuota();

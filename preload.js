@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('api', {
   torrents: (on, accepted) => call('torrents:set', on, accepted),
   pop: { get: list => call('pop:get', list), site: () => call('pop:site'), check: (id, show) => call('pop:check', id, show), quota: () => call('pop:quota'), art: (id, show) => call('pop:art', id, show) },
   trailer: (title, year, show, imdbId) => call('trailer:open', title, year, show, imdbId),
+  coming: { list: (tab, month) => call('coming:list', tab, month), open: (show, id) => call('coming:open', show, id), missing: sid => call('coming:missing', sid) },
   onPop: on('pop'),
   onPopStatus: on('pop-status'),
   onPopQuota: on('pop-quota'),

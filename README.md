@@ -2,6 +2,10 @@
 
 Windows desktop explorer for an NFS media library. Nether-themed, with login, roles (admin / user), multiple servers, filters, posters, IMDb scores and the Rotten Tomatoes audience score (Popcornmeter), real video/audio codecs, subtitle flags and genre colours.
 
+## Coming soon, missing episodes and cast (TMDB, optional)
+Add a free TMDB key under Settings to get **Coming soon** (in cinemas, on TV, release calendar), **Missing episodes** (series on the server compared with what has aired, using SxxEyy numbers in file names) and cast and director. Set your two-letter country for cinema dates (default HR).
+This product uses the TMDB API but is not endorsed or certified by TMDB.
+
 ## Accounts and security
 - Passwords need at least 12 characters; common ones are refused. There is no forced expiry.
 - **2FA** (Google Authenticator or similar) and **recovery codes**: click your name at the top right. "Forgot the password" on the sign-in screen uses a recovery code; an admin can also reset another user's password.
