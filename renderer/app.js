@@ -479,9 +479,9 @@ function libraryView() {
     ${sel('fqq', 'Quality', [['all', 'Any'], ['4K', '4K'], ['1080p', '1080p'], ['720p', '720p'], ['SD', 'SD']], f.quality)}
     ${sel('fs', 'Subtitles', [['all', 'Any'], ...mySubs().map(k => [k, LANGS.name(k)]), ['none', 'None']], f.sub)}
     ${sel('fo', 'Sort by', [['title', 'Title'], ['nnes', 'NNES score'], ['imdb', 'IMDb score'], ['rt', 'Audience score'], ['size', 'Size'], ['year', 'Year']], f.sort)}
-    <button class="btn primary pickme" data-pickme title="A random title from what the filters show">Pick me something</button><span class="count" id="cnt"></span><span class="xport"><button class="btn sm" data-export="csv" title="Save the titles shown here as a spreadsheet file">Export CSV</button><button class="btn sm" data-export="html" title="Save the titles shown here as a web page you can share">Export HTML</button></span></div><div id="qb">${quotaBanner()}</div><div class="grid" id="grid"></div>`;
+    <button class="btn primary pickme" data-pickme title="A random title from what the filters show">Pick me something</button><span class="count" id="cnt"></span><span class="xport"><button class="btn sm" data-export="csv" title="Save the titles shown here as a spreadsheet file">Export CSV</button><button class="btn sm" data-export="html" title="Save the titles shown here as a web page you can share">Export HTML</button></span></div><div class="grid" id="grid"></div>`;
   const bind = (id, key) => $(id).oninput = e => { f[key] = e.target.value; drawGrid(); };
-  $('#view').insertAdjacentHTML('beforeend', '<p class="note" id="popstate"></p><p class="note">Audience score: Rotten Tomatoes Popcornmeter. Data via <a href="#" data-mdblist>MDBList</a>. IMDb ratings via MDBList.</p>');
+  $('#view').insertAdjacentHTML('beforeend', '<p class="note" id="popstate"></p><p class="note">Audience score: Rotten Tomatoes Popcornmeter. Data via <a href="#" data-mdblist>MDBList</a>.</p>');
   bind('#fq', 'q'); bind('#ft', 'type'); bind('#fg', 'genre'); bind('#fqq', 'quality'); bind('#fs', 'sub'); bind('#fo', 'sort');
   drawGrid();
 }

@@ -1,6 +1,7 @@
 'use strict';
 /* What the "What's new" window shows. Newest first; add an entry with every release. */
 window.NNES_CHANGES = [
+  { v: '1.24.1', items: ['Fixed: the Library button opened nothing.'] },
   { v: '1.24.0', items: ['One key is enough: posters, matching and ratings now come from MDBList. The OMDb key is no longer needed.',
     'Coming soon: "On TV" is now "Series premieres" (new series and new seasons).', 'Data source credits and logos under Settings, Coming soon and Help.'] },
   { v: '1.23.0', items: ['Coming soon tab: in cinemas, on TV, a release calendar and missing episodes (needs a free TMDB key).',
