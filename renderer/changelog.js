@@ -1,6 +1,9 @@
 'use strict';
 /* What the "What's new" window shows. Newest first; add an entry with every release. */
 window.NNES_CHANGES = [
+  { v: '1.29.0', items: ['Collections: search, filters, sorting and "Pick me something" for a marathon. Series with a single film are no longer listed, and spin-offs such as Alien: Romulus join their main series.',
+    'New Suggestions tab: films for the season or holiday from your library, and what is popular this week.',
+    'Season decorations (Settings, Appearance: choose a season or turn them off).', 'The NNES score now sits on the poster.'] },
   { v: '1.28.1', items: ['Removed subtitle translation.'] },
   { v: '1.28.0', items: ['Platform filter in the Library: who made a title and where it streams in your country (needs a TMDB key).',
     'Collections tab: film series with what you have, what is missing and the marathon length.'] },

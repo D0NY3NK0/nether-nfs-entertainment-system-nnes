@@ -490,7 +490,7 @@ const region = () => rd('settings.json', {}).tmdbRegion || 'HR';
 /* Platform and collection of each title, from TMDB, loaded in the background and kept for 30 days. */
 const infoQueue = new Set();
 let infoRunning = false;
-const infoFresh = id => { const e = mem('titleinfo.json')[id]; return !!e && e.region === region() && Date.now() - e.at < 30 * 864e5; };
+const infoFresh = id => { const e = mem('titleinfo.json')[id]; return !!e && !!e.tags && e.region === region() && Date.now() - e.at < 30 * 864e5; };
 async function infoWork() {
   if (infoRunning) return;
   infoRunning = true;
@@ -521,7 +521,7 @@ H('info:get', 'user', ids => {
 });
 H('collection:get', 'user', async id => { const c = await tmdb.collection(id); flush('tmdb.json'); return c; });
 H('coming:list', 'user', async (tab, month) => {
-  const r = tab === 'cinemas' ? await tmdb.cinemas(region()) : tab === 'premieres' ? await tmdb.premieres() : await tmdb.calendar(String(month), region());
+  const r = tab === 'trending' ? await tmdb.trending() : tab === 'cinemas' ? await tmdb.cinemas(region()) : tab === 'premieres' ? await tmdb.premieres() : await tmdb.calendar(String(month), region());
   flush('tmdb.json'); return r;
 });
 H('coming:open', 'user', (show, id) => {

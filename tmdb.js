@@ -3,7 +3,7 @@
    missing episodes. Answers are kept for a while so that opening a tab twice costs nothing. */
 const https = require('https');
 const DAY = 864e5;
-const { platforms } = require('./platforms');
+const { platforms, seasonTags } = require('./platforms');
 
 const defaultGet = (url, headers) => new Promise((res, rej) => {
   https.get(url, { timeout: 12000, headers: { 'User-Agent': 'NNES', Accept: 'application/json', ...headers } }, r => {
@@ -50,15 +50,28 @@ function make({ key, store, save, get = defaultGet, now = Date.now }) {
   // everything the Library needs about one title, in two requests; the caller keeps the result
   async function info(imdbId, region) {
     const f = await find(imdbId);
-    if (!f) return { none: true };
-    const d = await call(`/${f.show ? 'tv' : 'movie'}/${f.id}`, { append_to_response: 'watch/providers' }, 0);
+    if (!f) return { none: true, tags: [] };
+    const d = await call(`/${f.show ? 'tv' : 'movie'}/${f.id}`, { append_to_response: 'watch/providers,keywords' }, 0);
     const c = d.belongs_to_collection;
-    return { id: f.id, show: f.show, ...platforms(d, f.show, region), collection: c ? { id: c.id, name: c.name } : null, runtime: d.runtime || null };
+    return { id: f.id, show: f.show, ...platforms(d, f.show, region), tags: seasonTags(d), collection: c ? { id: c.id, name: c.name } : null, runtime: d.runtime || null };
   }
   // the released films of one collection, in release order
   async function collection(id) {
     const d = await call('/collection/' + Number(id), {}, 7 * DAY), today = new Date(now()).toISOString().slice(0, 10);
-    return { name: d.name || '', parts: (d.parts || []).map(x => card(x, false)).filter(x => x.date && x.date <= today).sort((a, b) => a.date.localeCompare(b.date)) };
+    const out = { name: d.name || '', parts: (d.parts || []).map(x => card(x, false)).filter(x => x.date && x.date <= today).sort((a, b) => a.date.localeCompare(b.date)) };
+    // TMDB gives some spin-offs a series of their own ("Alien: Romulus"): with one film in it, it belongs to the main one
+    const prefix = out.parts.length === 1 && /^([^:]{3,}):/.exec(out.parts[0].title);
+    if (prefix) {
+      const want = prefix[1].trim() + ' Collection';
+      const hit = ((await call('/search/collection', { query: prefix[1].trim() }, 7 * DAY)).results || []).find(x => String(x.name).toLowerCase() === want.toLowerCase());
+      if (hit && hit.id !== Number(id)) Object.assign(out, { mergeInto: hit.id, mergeName: hit.name });
+    }
+    return out;
+  }
+  // what people are watching this week
+  async function trending() {
+    const [m, t] = [await list('/trending/movie/week', {}, false), await list('/trending/tv/week', {}, true)];
+    return { movies: m, shows: t };
   }
   const list = async (path, params, show) => ((await call(path, params)).results || []).map(x => card(x, show)).filter(x => x.title);
   const cinemas = region => list('/movie/now_playing', { region, page: 1 }, false);
@@ -96,7 +109,7 @@ function make({ key, store, save, get = defaultGet, now = Date.now }) {
     return { id: f.id, name: d.name, status: d.status, last: d.last_episode_to_air || null, next: d.next_episode_to_air || null,
       seasons: (d.seasons || []).filter(s => s.season_number > 0).map(s => ({ n: s.season_number, count: s.episode_count })) };
   }
-  return { info, collection, poster, credits, cinemas, premieres, calendar, series };
+  return { info, collection, trending, poster, credits, cinemas, premieres, calendar, series };
 }
 
 /* ---------- which episodes are here ---------- */

@@ -13,4 +13,10 @@ function platforms(d, show, region) {
     .filter(n => !/ channel$/i.test(n)).map(n => (/^hbo max|^max$/i.test(n) ? 'HBO Max' : brand(n) || n)));
   return { made, streams };
 }
-module.exports = { platforms, brand };
+// keywords that place a title in a season or holiday
+const SEASONAL = /christmas|santa claus|halloween|thanksgiving|easter\b|valentine|winter|\bsnow|autumn|spring break|springtime|summer|beach|high school|back to school/i;
+function seasonTags(d) {
+  const k = d.keywords || {};
+  return uniq([...(k.keywords || []), ...(k.results || [])].map(x => String(x.name || '').toLowerCase()).filter(n => SEASONAL.test(n)));
+}
+module.exports = { platforms, brand, seasonTags };

@@ -372,7 +372,7 @@ textarea{font:inherit;resize:vertical;width:100%;background:var(--edge);color:in
 .langh{display:flex;align-items:center;gap:10px}.langh .flag{width:30px;height:15px}
 .sizes{display:flex;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap}.sizes .on{outline:2px solid var(--accent,#ffaa00)}
 /* large text in a small window: the menu gets its own row */
-@media (max-width:1180px){.top{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"brand acct" "nav nav" "status srv"}.top nav{flex-wrap:wrap}}
+@media (max-width:1560px){.top{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"brand acct" "nav nav" "status srv"}.top nav{flex-wrap:wrap}}
 /* collections */
 .colrow{display:flex;gap:10px;overflow-x:auto;padding-bottom:8px}
 .colitem{flex:0 0 130px;display:flex;flex-direction:column;gap:4px;text-align:left;background:none;border:2px solid var(--line);padding:4px;color:inherit;font:inherit;cursor:pointer}
@@ -381,3 +381,16 @@ textarea{font:inherit;resize:vertical;width:100%;background:var(--edge);color:in
 .colitem.miss{opacity:.45;border-style:dashed;cursor:default}.colitem.miss img{filter:grayscale(1)}
 .fpnote{font-size:11px;opacity:.7;width:100%}
 .plat small{opacity:.7}
+/* NNES badge on the poster */
+.pbadge{position:absolute;right:6px;bottom:6px}
+.pbadge .nnes{font-size:14px;padding:3px 7px;box-shadow:0 0 0 2px #000a}
+.pbadge .tic{width:24px;height:24px}
+/* season decorations */
+#season{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:25}
+#season .fall{position:absolute;line-height:0;opacity:.75;animation:seasonfall linear infinite}
+#season .rise{animation-name:seasonfly}
+#season .ground{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:flex-end;justify-content:space-between;line-height:0;border-bottom:4px solid;white-space:nowrap}
+body.decorated{padding-bottom:30px}
+@keyframes seasonfall{0%{transform:translate(0,0) rotate(0)}50%{transform:translate(30px,52vh) rotate(90deg)}100%{transform:translate(-10px,106vh) rotate(180deg)}}
+@keyframes seasonfly{0%,100%{transform:translate(0,0);opacity:.2}30%{transform:translate(24px,-40px);opacity:.8}60%{transform:translate(-18px,-70px);opacity:.3}}
+@media (prefers-reduced-motion:reduce){#season .fall{display:none}}

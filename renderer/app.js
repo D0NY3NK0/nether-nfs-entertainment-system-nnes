@@ -67,6 +67,7 @@ const pop = m => { const v = popOf(m); return v == null ? `<span class="na popwh
 const scoreOf = m => NNES_SCORE.nnesScore(m && m.imdb, popOf(m));
 const nnes = m => { const s = scoreOf(m); return s ? `<span class="nnes t-${s.tier.toLowerCase()}" title="${esc(`NNES score ${s.v} of 100: ${s.tier}. 60% IMDb + 40% audience.${s.partial ? ' Only one of the two is known, so it is used alone.' : ''}`)}">${NNES_SCORE.icon(s.tier)}${s.v}${s.partial ? '*' : ''}</span>` : ''; };
 const ratings = m => imdb((m || {}).imdb) + pop(m) + nnes(m);
+const cardRatings = m => imdb((m || {}).imdb) + pop(m);        // on a card the NNES badge sits on the poster
 function playTrailer(it) {
   const m = it.meta || {};
   api.trailer(m.title || it.title, m.year || it.year, it.type === 'show', m.imdbId || '')
@@ -135,7 +136,7 @@ function gotPop(scores) {
   S.popDraw = setTimeout(() => {
     S.popDraw = null;
     if (S.f.sort === 'rt' || S.f.sort === 'nnes') return drawGrid();                        // the order depends on the scores
-    document.querySelectorAll('article.card').forEach(c => { const it = S.items.find(i => i.id === c.dataset.id), el = c.querySelector('.ratings'); if (it && el) el.innerHTML = ratings(it.meta); });
+    document.querySelectorAll('article.card').forEach(c => { const it = S.items.find(i => i.id === c.dataset.id), el = c.querySelector('.ratings'); if (it && el) { el.innerHTML = cardRatings(it.meta); c.querySelector('.pbadge').innerHTML = nnes(it.meta); } });
   }, 300);
 }
 const dolbyIcon = '<svg viewBox="0 0 24 12"><path d="M0 0h4a6 6 0 0 1 0 12H0z"/><path d="M24 0h-4a6 6 0 0 0 0 12h4z"/></svg>';
@@ -174,11 +175,12 @@ function card(it) {
   return `<article class="card" data-id="${it.id}">
   <div class="poster${pend ? ' pending' : ''}" ${tip ? `title="${esc(tip)}"` : ''}>${m.poster ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(m.poster)}" alt="">` : `<div class="noposter">${esc(it.title)}</div>`}
     <span class="type ${it.type === 'show' ? 'series' : 'movie'}">${it.type === 'show' ? 'SERIES' : 'MOVIE'}</span>
-    ${hot ? `<button class="assist hot" data-assist="${it.id}" title="This title is not matched yet or the match is a guess. Choose the right one.">Assist</button>` : ''}</div>
+    ${hot ? `<button class="assist hot" data-assist="${it.id}" title="This title is not matched yet or the match is a guess. Choose the right one.">Assist</button>` : ''}
+    <span class="pbadge">${nnes(it.meta)}</span></div>
   <div class="info">
     <h3 title="${esc(it.title)}">${esc(it.title)} <small>${it.year || ''}</small>${m.fuzzy ? ' <span class="fz" title="Loose match. Check it with Assist.">?</span>' : ''}</h3>
     <div class="genres">${(m.genres || []).map(genreChip).join('')}</div>
-    <div class="ratings">${ratings(m)}</div>
+    <div class="ratings">${cardRatings(m)}</div>
     <div class="tech">${it.quality ? `<span class="badge q${it.quality}">${it.quality}</span>` : ''}<span class="badge cont">${esc(it.container)}</span>${it.audio.map(audioBadge).join('')}</div>
     <div class="foot"><span class="size">${fmtSize(it.size)}${it.type === 'show' ? ` &middot; ${it.episodes} ep` : ''}</span><span class="flags">${flags(it.subs, it)}</span></div>
   </div></article>`;
@@ -208,7 +210,7 @@ function toast(msg, bad) {
 
 /* ---------- auth ---------- */
 async function boot() {
-  applyTheme(ls.get('theme') || 'nether'); applySize(ls.get('size') || 'normal');
+  applyTheme(ls.get('theme') || 'nether'); applySize(ls.get('size') || 'normal'); applySeason(ls.get('season') || 'auto');
   const st = await api.status();
   S.version = st.version || '';
   if (!st.hasUsers) return authScreen('setup');
@@ -241,6 +243,7 @@ function authScreen(mode) {
 async function startApp() {
   const mine = ls.get('theme.' + S.me.name); if (mine) applyTheme(mine);
   const size = ls.get('size.' + S.me.name); if (size) applySize(size);
+  const season = ls.get('season.' + S.me.name); if (season) applySeason(season);
   S.servers = await api.servers.list();
   S.sid = localStorage.getItem('sid');
   if (!S.servers.find(s => s.id === S.sid)) S.sid = S.servers[0] ? S.servers[0].id : null;
@@ -251,7 +254,7 @@ async function startApp() {
 function shell() {
   $('#root').innerHTML = `<header class="top">
     <div class="brand">${logo(4)}<div><b>NNES <span class="ver">${S.version ? 'v' + esc(S.version) : ''}</span></b><small>Nether NFS Entertainment System</small></div></div>
-    <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="collections">Collections</button><button class="btn" data-v="cleanup">Cleanup</button>${isAdmin() ? '<button class="btn" data-v="files">Files</button>' : ''}<button class="btn" data-v="coming">Coming soon</button><button class="btn" data-v="settings">Settings</button><button class="btn" data-v="help">Help</button></nav>
+    <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="collections">Collections</button><button class="btn" data-v="suggest">Suggestions</button><button class="btn" data-v="cleanup">Cleanup</button>${isAdmin() ? '<button class="btn" data-v="files">Files</button>' : ''}<button class="btn" data-v="coming">Coming soon</button><button class="btn" data-v="settings">Settings</button><button class="btn" data-v="help">Help</button></nav>
     <div class="status"><div class="act" id="act" hidden>${logo(2, true)}<span id="actt"></span><button class="btn sm" id="stop" title="Stop reading and loading">Stop</button></div><button class="btn upd" id="upd" hidden></button><span id="popquota"></span><span id="disk"></span><span id="perm"></span></div>
     <div class="srvbox"><select id="srv" aria-label="Server"></select><button class="btn" id="rescan">Rescan</button></div>
     <span class="acct"><button class="who" id="acct" title="My account: password, 2FA, recovery codes">${esc(S.me.name)}<em>${esc(S.me.role)}</em></button><button class="btn" id="out">Log out</button></span></header><main id="view"></main>`;
@@ -281,6 +284,7 @@ function render() {
   document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
   const v = $('#view'); if (!v) return;
   if (S.view === 'collections') return collectionsView();
+  if (S.view === 'suggest') return suggestView();
   if (S.view === 'help') return helpView();
   if (S.view === 'coming') return comingView();
   if (S.view === 'settings') return settingsView();
@@ -521,12 +525,13 @@ const langPicker = (name, label, selected) => `<div class="wide lp"><input type=
   <div class="lgrid">${LANGS.list.map(l => `<label class="lopt"><input type="checkbox" data-lp="${name}" value="${l.key}"${selected.includes(l.key) ? ' checked' : ''}>${flag(l.key)}<span>${esc(l.name)}</span></label>`).join('')}</div></details></div>`;
 const appearancePanel = () => `<section class="panel"><h2>Appearance</h2><div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button type="button" class="theme${k === S.theme ? ' on' : ''}" data-theme-pick="${k}"><span class="sw">${t.sw.map(c => `<i style="background:${c}"></i>`).join('')}</span><b>${t.name}</b><small>${t.note}</small></button>`).join('')}</div>
   <div class="sizes"><span>Text size</span>${Object.entries(SIZES).map(([k, s]) => `<button type="button" class="btn sm${k === (S.size || 'normal') ? ' on' : ''}" data-size-pick="${k}">${s[0]}</button>`).join('')}</div>
+  <div class="sizes"><span>Season decorations</span>${Object.entries(SEASON.choices).map(([k, t]) => `<button type="button" class="btn sm${k === SEASON.choice ? ' on' : ''}" data-season-pick="${k}">${t}</button>`).join('')}</div>
   <p class="note">The choice is remembered per user on this PC.</p></section>`;
 async function settingsView() {
   const v = $('#view');
   if (!isAdmin()) {   // read-only users only get the look of the app
     v.innerHTML = `<div class="cols">${appearancePanel()}</div>`;
-    v.onclick = ev => { const tp = ev.target.closest('[data-theme-pick]'); if (tp) applyTheme(tp.dataset.themePick, true); const sp = ev.target.closest('[data-size-pick]'); if (sp) applySize(sp.dataset.sizePick, true); };
+    v.onclick = ev => { const tp = ev.target.closest('[data-theme-pick]'); if (tp) applyTheme(tp.dataset.themePick, true); const sp = ev.target.closest('[data-size-pick]'); if (sp) applySize(sp.dataset.sizePick, true); const se = ev.target.closest('[data-season-pick]'); if (se) applySeason(se.dataset.seasonPick, true); };
     return;
   }
   v.innerHTML = `<div class="loading">${logo(6, true)}<p>Loading settings...</p></div>`;
@@ -698,6 +703,7 @@ async function settingsView() {
   v.onclick = async ev => {
     const tp = ev.target.closest('[data-theme-pick]'); if (tp) return applyTheme(tp.dataset.themePick, true);
     const sp = ev.target.closest('[data-size-pick]'); if (sp) return applySize(sp.dataset.sizePick, true);
+    const se = ev.target.closest('[data-season-pick]'); if (se) return applySeason(se.dataset.seasonPick, true);
     const b = ev.target.closest('[data-act]'); if (!b) return; const id = b.dataset.id;
     try {
       switch (b.dataset.act) {

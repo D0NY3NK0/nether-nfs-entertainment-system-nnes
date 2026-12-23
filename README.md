@@ -184,3 +184,4 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Platforms and collections
 - **Platform filter** and **Collections** use TMDB (your own key). Streaming availability data is provided by **JustWatch**.
+- **Suggestions** tab: seasonal picks from your library and TMDB's weekly trending list. Season decorations can be turned off under Settings, Appearance.
