@@ -365,3 +365,11 @@ textarea{font:inherit;resize:vertical;width:100%;background:var(--edge);color:in
 .brands{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .brandlogo{display:inline-flex;align-items:center;gap:6px;background:#fff;color:#111;padding:3px 8px;border-radius:3px;font-size:11px}
 .brandlogo img{height:22px;width:auto}
+/* tier icon beside the NNES score */
+.nnes{display:inline-flex;align-items:center;gap:4px}.tic{width:20px;height:20px;flex:none}
+.t-wood{color:#d9b071;border-color:#8a6433}
+/* language heading in the subtitle search */
+.langh{display:flex;align-items:center;gap:10px}.langh .flag{width:30px;height:15px}
+.sizes{display:flex;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap}.sizes .on{outline:2px solid var(--accent,#ffaa00)}
+/* large text in a small window: the menu gets its own row */
+@media (max-width:1180px){.top{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"brand acct" "nav nav" "status srv"}.top nav{flex-wrap:wrap}}

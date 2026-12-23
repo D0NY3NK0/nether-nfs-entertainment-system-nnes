@@ -35,6 +35,14 @@ function applyTheme(t, remember) {
   if (remember) { ls.set('theme', t); if (S.me) ls.set('theme.' + S.me.name, t); }
   document.querySelectorAll('[data-theme-pick]').forEach(b => b.classList.toggle('on', b.dataset.themePick === t));
 }
+// text size: the whole window is scaled, so nothing overlaps
+const SIZES = { normal: ['Normal', 1], large: ['Large', 1.15], xlarge: ['Extra large', 1.3] };
+function applySize(k, remember) {
+  if (!SIZES[k]) k = 'normal';
+  S.size = k; api.zoom(SIZES[k][1]);
+  if (remember) { ls.set('size', k); if (S.me) ls.set('size.' + S.me.name, k); }
+  document.querySelectorAll('[data-size-pick]').forEach(b => b.classList.toggle('on', b.dataset.sizePick === k));
+}
 function logo(px = 4, anim = false) { // nether portal: obsidian frame, purple swirl (animated = interior shimmers)
   const W = 6, Hh = 8; let seed = 7, r = '';
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -57,7 +65,7 @@ const popOf = m => (m && m.imdbId ? S.pop[m.imdbId] : undefined);
 const pop = m => { const v = popOf(m); return v == null ? `<span class="na popwhy" title="${S.popKey === false ? 'Add an MDBList API key in Settings to see the audience score' : 'No audience score yet. Click to find out why'}">Audience &ndash;</span>` : `<span class="rt" title="Rotten Tomatoes Popcornmeter: what the audience thinks. Data via MDBList">${bucket(v >= 60)}${v}%</span>`; };
 // NNES score: our own mix of the two
 const scoreOf = m => NNES_SCORE.nnesScore(m && m.imdb, popOf(m));
-const nnes = m => { const s = scoreOf(m); return s ? `<span class="nnes t-${s.tier.toLowerCase()}" title="${esc(`NNES score ${s.v} of 100: ${s.tier}. 60% IMDb + 40% audience.${s.partial ? ' Only one of the two is known, so it is used alone.' : ''}`)}">NNES ${s.v}${s.partial ? '*' : ''}</span>` : ''; };
+const nnes = m => { const s = scoreOf(m); return s ? `<span class="nnes t-${s.tier.toLowerCase()}" title="${esc(`NNES score ${s.v} of 100: ${s.tier}. 60% IMDb + 40% audience.${s.partial ? ' Only one of the two is known, so it is used alone.' : ''}`)}">${NNES_SCORE.icon(s.tier)}${s.v}${s.partial ? '*' : ''}</span>` : ''; };
 const ratings = m => imdb((m || {}).imdb) + pop(m) + nnes(m);
 function playTrailer(it) {
   const m = it.meta || {};
@@ -200,7 +208,7 @@ function toast(msg, bad) {
 
 /* ---------- auth ---------- */
 async function boot() {
-  applyTheme(ls.get('theme') || 'nether');
+  applyTheme(ls.get('theme') || 'nether'); applySize(ls.get('size') || 'normal');
   const st = await api.status();
   S.version = st.version || '';
   if (!st.hasUsers) return authScreen('setup');
@@ -232,6 +240,7 @@ function authScreen(mode) {
 /* ---------- shell ---------- */
 async function startApp() {
   const mine = ls.get('theme.' + S.me.name); if (mine) applyTheme(mine);
+  const size = ls.get('size.' + S.me.name); if (size) applySize(size);
   S.servers = await api.servers.list();
   S.sid = localStorage.getItem('sid');
   if (!S.servers.find(s => s.id === S.sid)) S.sid = S.servers[0] ? S.servers[0].id : null;
@@ -506,12 +515,13 @@ document.addEventListener('error', e => { if (e.target.matches && e.target.match
 const langPicker = (name, label, selected) => `<div class="wide lp"><input type="hidden" name="${name}" value="${esc(selected.join(','))}"><details><summary><b>${label}:</b> <span data-lpsum="${name}">${selected.length ? esc(selected.map(LANGS.name).join(', ')) : 'none'}</span></summary>
   <div class="lgrid">${LANGS.list.map(l => `<label class="lopt"><input type="checkbox" data-lp="${name}" value="${l.key}"${selected.includes(l.key) ? ' checked' : ''}>${flag(l.key)}<span>${esc(l.name)}</span></label>`).join('')}</div></details></div>`;
 const appearancePanel = () => `<section class="panel"><h2>Appearance</h2><div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button type="button" class="theme${k === S.theme ? ' on' : ''}" data-theme-pick="${k}"><span class="sw">${t.sw.map(c => `<i style="background:${c}"></i>`).join('')}</span><b>${t.name}</b><small>${t.note}</small></button>`).join('')}</div>
+  <div class="sizes"><span>Text size</span>${Object.entries(SIZES).map(([k, s]) => `<button type="button" class="btn sm${k === (S.size || 'normal') ? ' on' : ''}" data-size-pick="${k}">${s[0]}</button>`).join('')}</div>
   <p class="note">The choice is remembered per user on this PC.</p></section>`;
 async function settingsView() {
   const v = $('#view');
   if (!isAdmin()) {   // read-only users only get the look of the app
     v.innerHTML = `<div class="cols">${appearancePanel()}</div>`;
-    v.onclick = ev => { const tp = ev.target.closest('[data-theme-pick]'); if (tp) applyTheme(tp.dataset.themePick, true); };
+    v.onclick = ev => { const tp = ev.target.closest('[data-theme-pick]'); if (tp) applyTheme(tp.dataset.themePick, true); const sp = ev.target.closest('[data-size-pick]'); if (sp) applySize(sp.dataset.sizePick, true); };
     return;
   }
   v.innerHTML = `<div class="loading">${logo(6, true)}<p>Loading settings...</p></div>`;
@@ -682,6 +692,7 @@ async function settingsView() {
   };
   v.onclick = async ev => {
     const tp = ev.target.closest('[data-theme-pick]'); if (tp) return applyTheme(tp.dataset.themePick, true);
+    const sp = ev.target.closest('[data-size-pick]'); if (sp) return applySize(sp.dataset.sizePick, true);
     const b = ev.target.closest('[data-act]'); if (!b) return; const id = b.dataset.id;
     try {
       switch (b.dataset.act) {
@@ -728,7 +739,6 @@ function openModal(html, sticky) {
   const key = e => { if (e.key === 'Escape' && !sticky) close(); };
   const close = () => { m.remove(); document.removeEventListener('keydown', key); };
   document.addEventListener('keydown', key);
-  m.addEventListener('mousedown', e => { if (e.target === m && !sticky) close(); });
   m.addEventListener('click', e => { if (e.target.closest('[data-do="close"]')) close(); });   // every dialog's Close button
   return { m, dlg: m.firstChild, close, set: h => { m.firstChild.innerHTML = h; } };
 }
@@ -800,17 +810,17 @@ function itemMenu(id) {
     } catch (err) { toast(err.message, true); }
   };
   const subsSearch = async rel => {
-    M.set(`${head('Find subtitles', false)}<div class="loading"><p>Searching OpenSubtitles (free)...</p></div>`);
+    M.set(`${head('Find subtitles')}<div class="loading"><p>Searching OpenSubtitles (free)...</p></div>`);
     let r; try { r = await api.subs.search(S.sid, id, rel); } catch (err) { M.set(`${head('Find subtitles')}<p class="warn">${esc(err.message)}</p><div class="acts"><button class="btn" data-do="back">Back</button></div>`); return; }
     subCur = { rel, r };
     const q = r.quota, can = q.state !== 'exhausted';
     const group = g => {
-      const title = esc(LANGS.name(g)), have = it.type === 'movie' && it.subs.includes(g) ? `<small class="keep"> already has ${title} subtitles</small>` : '';
+      const title = esc(LANGS.name(g)), mark = flag(g), have = it.type === 'movie' && it.subs.includes(g) ? `<small class="keep"> already has ${title} subtitles</small>` : '';
       const rows = r.groups[g].map((c, i) => `<div class="cand${i === 0 ? ' best' : ''}"><div class="grow"><b>${esc(c.release || c.fileName || 'subtitle')}</b><br>
         ${i === 0 ? '<span class="tag good">BEST MATCH</span>' : ''}${c.hash ? '<span class="tag good">EXACT FILE</span>' : ''}${c.trusted ? '<span class="tag">TRUSTED</span>' : ''}${c.machine ? '<span class="tag bad">MACHINE TRANSLATED</span>' : ''}${c.hi ? '<span class="tag">HEARING IMPAIRED</span>' : ''}
         <small>${c.language.toUpperCase()} &middot; ${c.downloads} downloads${c.rating ? ' &middot; rating ' + c.rating : ''}${c.fps ? ' &middot; ' + c.fps + ' fps' : ''}</small></div>
         <button class="btn sm ${i === 0 ? 'primary' : ''}" data-subdl="${g}:${i}" ${can ? '' : 'disabled'}>Download</button></div>`).join('');
-      return `<h3>${title}${have}</h3>${rows || '<div class="empty">Nothing found</div>'}`;
+      return `<h3 class="langh">${mark}<span>${title}</span>${have}</h3>${rows || '<div class="empty">Nothing found</div>'}`;
     };
     M.set(`${head('Subtitles: ' + r.name)}<p class="note">${qLine(q)}</p>
       <p class="note">${r.hash ? 'Matched by the exact file fingerprint where possible.' : 'Matched by ' + r.matchedBy + '.'} Each Download uses <b>1</b> of today's downloads and is saved next to the video.${can ? '' : ' <b class="bad">The daily limit is used up.</b>'}</p>

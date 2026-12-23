@@ -1,5 +1,5 @@
 'use strict';
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
 
 const call = (ch, ...a) => ipcRenderer.invoke(ch, ...a).then(r => {
   if (!r.ok) throw new Error(r.error);
@@ -8,6 +8,7 @@ const call = (ch, ...a) => ipcRenderer.invoke(ch, ...a).then(r => {
 const on = ch => cb => ipcRenderer.on(ch, (_e, d) => cb(d));
 
 contextBridge.exposeInMainWorld('api', {
+  zoom: f => webFrame.setZoomFactor(Math.min(1.5, Math.max(1, Number(f) || 1))),
   status: () => call('auth:status'),
   setup: (u, p) => call('auth:setup', u, p),
   login: (u, p, code) => call('auth:login', u, p, code),

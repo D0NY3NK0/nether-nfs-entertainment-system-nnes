@@ -16,7 +16,7 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 The **Help** tab holds a short manual and opens pre-filled GitHub issues in your browser.
 
 ## NNES score, trailers and Pick me something
-- **NNES score** (0-100): 60% IMDb rating (times 10) + 40% Popcornmeter. If only one is known it is used alone and marked `*`. Netherite 85+, Diamond 75+, Gold 65+, Iron 50+, Stone below. It can be used for sorting and is included in exports.
+- **NNES score** (0-100): 60% IMDb rating (times 10) + 40% Popcornmeter. If only one is known it is used alone and marked `*`. Netherite 85+, Diamond 75+, Gold 65+, Iron 55+, Stone 40+, Wood below. It can be used for sorting and is included in exports.
 - **Play trailer** opens the trailer in your web browser: the one MDBList lists, otherwise a YouTube search. NNES plays nothing itself.
 - **Pick me something** chooses a random title from what the Library filters show. Higher scores come up more often, and nothing repeats until every title had its turn.
 

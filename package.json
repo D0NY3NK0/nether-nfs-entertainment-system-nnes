@@ -1,7 +1,7 @@
 {
   "name": "nnes",
   "productName": "NNES",
-  "version": "1.26.0",
+  "version": "1.27.0",
   "description": "Nether NFS Entertainment System - NFS media library explorer",
   "main": "main.js",
   "scripts": {
@@ -62,7 +62,7 @@
     },
     "nsis": {
       "oneClick": false,
-      "perMachine": false,
+      "perMachine": true,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
@@ -73,9 +73,11 @@
     },
     "portable": {
       "artifactName": "NNES-${version}-portable.exe"
-    }
+    },
+    "copyright": "Copyright (c) 2026 DonYenko"
   },
   "dependencies": {
     "electron-updater": "^6.3.9"
-  }
+  },
+  "author": "DonYenko"
 }

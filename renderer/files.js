@@ -82,23 +82,42 @@ async function fmRun(fn, message) {
   finally { FM.busy = false; S.stale = true; fmLoad(FM.dir); }
 }
 const fmSubsBox = (label) => `<label class="inl"><input type="checkbox" name="subs" checked> ${label}</label>`;
+// Windows cannot show these in file names, so the server is not given them either
+const BAD_CHARS = /[\/\\:*?"<>|]/g;
+function nameProblem(v) {
+  const t = v.trim(), bad = [...new Set(t.match(BAD_CHARS) || [])];
+  if (bad.length) return `Windows does not allow ${bad.join(' ')} in a name.` + (bad.includes(':') ? ' Use " -" instead of the colon.' : '');
+  if (t.endsWith('.')) return 'A name cannot end with a dot.';
+  if (t.startsWith('.')) return 'A name that starts with a dot would be hidden.';
+  return '';
+}
+// one name field: the dialog closes only when the server has made the change
+function fmNameDialog(html, action, message) {
+  const M = openModal(html);
+  const form = M.dlg.querySelector('form'), inp = form.querySelector('[name=n]'), ok = form.querySelector('.primary'), warn = M.dlg.querySelector('.nameerr');
+  const say = t => { warn.textContent = t; warn.hidden = !t; };
+  inp.focus(); inp.select();
+  inp.oninput = () => { const p = nameProblem(inp.value); say(p); ok.disabled = !!p; };
+  inp.oninput();
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (nameProblem(inp.value)) return;
+    ok.disabled = true; FM.busy = true;
+    try { const r = await action(inp.value, M); M.close(); toast(message(r)); FM.busy = false; S.stale = true; fmLoad(FM.dir); }
+    catch (err) { FM.busy = false; ok.disabled = false; say(err.message); }
+  };
+}
+const NAME_ERR = '<p class="warn nameerr" hidden></p>';
 function fmMkdir() {
-  const M = openModal(`${head('New folder', false)}<form class="bar2"><label class="grow">Name<input name="n" required autocomplete="off"></label><button class="btn primary">Create</button><button type="button" class="btn" data-do="close">Cancel</button></form>`);
-  M.dlg.querySelector('[name=n]').focus();
-  M.dlg.querySelector('[data-do]').onclick = M.close;
-  M.dlg.querySelector('form').onsubmit = e => { e.preventDefault(); const name = e.target.n.value; M.close(); fmRun(() => api.files.mkdir(S.sid, FM.dir, name), () => 'Folder created'); };
+  fmNameDialog(`${head('New folder', false)}<form class="bar2"><label class="grow">Name<input name="n" required autocomplete="off"></label><button class="btn primary">Create</button><button type="button" class="btn" data-do="close">Cancel</button></form>${NAME_ERR}`,
+    name => api.files.mkdir(S.sid, FM.dir, name), () => 'Folder created');
 }
 function fmRename() {
   const old = [...FM.sel][0], entry = FM.data.entries.find(x => x.name === old), dot = entry.dir ? -1 : old.lastIndexOf('.');
-  const M = openModal(`${head('Rename', false)}<form class="bar2"><label class="grow">New name${dot > 0 ? ` (the extension ${esc(old.slice(dot))} stays)` : ''}<input name="n" required autocomplete="off" value="${esc(dot > 0 ? old.slice(0, dot) : old)}"></label><button class="btn primary">Rename</button><button type="button" class="btn" data-do="close">Cancel</button></form>
-    ${entry.video ? fmSubsBox('Rename its subtitles the same way') : ''}`);
-  const inp = M.dlg.querySelector('[name=n]'); inp.focus(); inp.select();
-  M.dlg.querySelector('[data-do]').onclick = M.close;
-  M.dlg.querySelector('form').onsubmit = e => {
-    e.preventDefault();
-    const box = M.dlg.querySelector('[name=subs]'), name = inp.value, subs = !!(box && box.checked); M.close();
-    fmRun(() => api.files.rename(S.sid, fmPath(old), name, subs), c => (c > 1 ? `Renamed, with ${c - 1} subtitle file(s)` : 'Renamed'));
-  };
+  fmNameDialog(`${head('Rename', false)}<form class="bar2"><label class="grow">New name${dot > 0 ? ` (the extension ${esc(old.slice(dot))} stays)` : ''}<input name="n" required autocomplete="off" value="${esc(dot > 0 ? old.slice(0, dot) : old)}"></label><button class="btn primary">Rename</button><button type="button" class="btn" data-do="close">Cancel</button></form>${NAME_ERR}
+    ${entry.video ? fmSubsBox('Rename its subtitles the same way') : ''}`,
+    (name, M) => { const box = M.dlg.querySelector('[name=subs]'); return api.files.rename(S.sid, fmPath(old), name, !!(box && box.checked)); },
+    c => (c > 1 ? `Renamed, with ${c - 1} subtitle file(s)` : 'Renamed'));
 }
 function fmPick(op) {
   const paths = fmPicked(), names = [...FM.sel], M = openModal(), hasVideo = names.some(fmIsVideo);
