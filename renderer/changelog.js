@@ -1,6 +1,8 @@
 'use strict';
 /* What the "What's new" window shows. Newest first; add an entry with every release. */
 window.NNES_CHANGES = [
+  { v: '1.24.0', items: ['One key is enough: posters, matching and ratings now come from MDBList. The OMDb key is no longer needed.',
+    'Coming soon: "On TV" is now "Series premieres" (new series and new seasons).', 'Data source credits and logos under Settings, Coming soon and Help.'] },
   { v: '1.23.0', items: ['Coming soon tab: in cinemas, on TV, a release calendar and missing episodes (needs a free TMDB key).',
     'Cast and director can come from TMDB.', 'The version number is shown on the sign-in and main screens.'] },
   { v: '1.22.0', items: ['Stronger passwords (12+ characters), two-factor sign-in with an authenticator app, recovery codes and "Forgot the password". Click your name at the top right.',

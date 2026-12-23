@@ -361,3 +361,7 @@ textarea{font:inherit;resize:vertical;width:100%;background:var(--edge);color:in
 .day button{font:inherit;font-size:11px;color:inherit;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:0;border-left:4px solid #d9771f;background:var(--edge);padding:2px 4px;cursor:pointer;flex:none}
 .day button.tv{border-left-color:#8a4fc0}.day button.own{outline:2px solid #2f9e55}
 .key-mv{border-left:4px solid #d9771f;padding-left:6px;margin-right:14px}.key-tv{border-left:4px solid #8a4fc0;padding-left:6px}
+/* data source credits */
+.brands{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.brandlogo{display:inline-flex;align-items:center;gap:6px;background:#fff;color:#111;padding:3px 8px;border-radius:3px;font-size:11px}
+.brandlogo img{height:22px;width:auto}

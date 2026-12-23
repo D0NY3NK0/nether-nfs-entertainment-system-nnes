@@ -32,6 +32,11 @@ function make({ key, store, save, get = defaultGet, now = Date.now }) {
     const r = await call('/find/' + imdbId, { external_source: 'imdb_id' }, 30 * DAY);
     return (r.movie_results || [])[0] ? { id: r.movie_results[0].id, show: false } : (r.tv_results || [])[0] ? { id: r.tv_results[0].id, show: true } : null;
   }
+  async function poster(imdbId) {
+    if (!/^tt\d{5,10}$/.test(String(imdbId))) return null;
+    const r = await call('/find/' + imdbId, { external_source: 'imdb_id' }, 30 * DAY);
+    return art(((r.movie_results || [])[0] || (r.tv_results || [])[0] || {}).poster_path, 'w185');
+  }
   async function credits(imdbId) {
     const f = await find(imdbId);
     if (!f) return null;
@@ -43,7 +48,23 @@ function make({ key, store, save, get = defaultGet, now = Date.now }) {
   }
   const list = async (path, params, show) => ((await call(path, params)).results || []).map(x => card(x, show)).filter(x => x.title);
   const cinemas = region => list('/movie/now_playing', { region, page: 1 }, false);
-  const onTv = () => list('/tv/on_the_air', { page: 1 }, true);
+  // series that start soon: brand new ones, and new seasons of popular ones
+  async function premieres() {
+    const day = d => new Date(now() + d * DAY).toISOString().slice(0, 10);
+    const found = [];
+    for (let page = 1; page <= 3; page++) {
+      const r = await list('/discover/tv', { 'first_air_date.gte': day(-14), 'first_air_date.lte': day(120), sort_by: 'popularity.desc', page }, true);
+      found.push(...r.map(x => ({ ...x, season: 1 })));
+      if (r.length < 20) break;
+    }
+    const running = await list('/discover/tv', { 'air_date.gte': day(0), 'air_date.lte': day(60), 'first_air_date.lte': day(-180), sort_by: 'popularity.desc', page: 1 }, true);
+    for (const x of running.slice(0, 20)) {
+      const d = await call('/tv/' + x.id), n = d.next_episode_to_air;
+      if (n && n.episode_number === 1 && n.season_number > 1 && date(n.air_date)) found.push({ ...x, date: n.air_date, season: n.season_number });
+    }
+    const seen = new Set();
+    return found.filter(x => x.date && !seen.has(x.id) && seen.add(x.id)).sort((a, b) => a.date.localeCompare(b.date));
+  }
   // one month of releases, month as "2027-01"
   async function calendar(month, region) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Bad month');
@@ -61,7 +82,7 @@ function make({ key, store, save, get = defaultGet, now = Date.now }) {
     return { id: f.id, name: d.name, status: d.status, last: d.last_episode_to_air || null, next: d.next_episode_to_air || null,
       seasons: (d.seasons || []).filter(s => s.season_number > 0).map(s => ({ n: s.season_number, count: s.episode_count })) };
   }
-  return { credits, cinemas, onTv, calendar, series };
+  return { poster, credits, cinemas, premieres, calendar, series };
 }
 
 /* ---------- which episodes are here ---------- */

@@ -4,7 +4,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const fmtSize = b => b >= 2 ** 40 ? (b / 2 ** 40).toFixed(2) + ' TB' : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + ' GB' : Math.round(b / 2 ** 20) + ' MB';
 const isAdmin = () => S.me && S.me.role === 'admin';
 
-const S = { quota: null, theme: 'nether', perms: null, note: null, me: null, servers: [], sid: null, items: [], pop: {}, popKey: undefined, view: 'home', scanning: false, err: null,
+const S = { theme: 'nether', perms: null, note: null, me: null, servers: [], sid: null, items: [], pop: {}, popKey: undefined, view: 'home', scanning: false, err: null,
   act: { scan: false, meta: null, probe: null }, edit: null, f: { q: '', type: 'all', genre: 'all', quality: 'all', sub: 'all', sort: 'title' } };
 
 const GENRE = { Comedy: '#22d3ee', Horror: '#ef4444', Action: '#fb923c', Adventure: '#f59e0b', Animation: '#f472b6', Crime: '#78716c',
@@ -243,7 +243,7 @@ function shell() {
   $('#root').innerHTML = `<header class="top">
     <div class="brand">${logo(4)}<div><b>NNES <span class="ver">${S.version ? 'v' + esc(S.version) : ''}</span></b><small>Nether NFS Entertainment System</small></div></div>
     <nav><button class="btn" data-v="home">Home</button><button class="btn" data-v="library">Library</button><button class="btn" data-v="cleanup">Cleanup</button>${isAdmin() ? '<button class="btn" data-v="files">Files</button>' : ''}<button class="btn" data-v="coming">Coming soon</button><button class="btn" data-v="settings">Settings</button><button class="btn" data-v="help">Help</button></nav>
-    <div class="status"><div class="act" id="act" hidden>${logo(2, true)}<span id="actt"></span><button class="btn sm" id="stop" title="Stop reading and loading">Stop</button></div><button class="btn upd" id="upd" hidden></button><span id="quota"></span><span id="disk"></span><span id="perm"></span></div>
+    <div class="status"><div class="act" id="act" hidden>${logo(2, true)}<span id="actt"></span><button class="btn sm" id="stop" title="Stop reading and loading">Stop</button></div><button class="btn upd" id="upd" hidden></button><span id="popquota"></span><span id="disk"></span><span id="perm"></span></div>
     <div class="srvbox"><select id="srv" aria-label="Server"></select><button class="btn" id="rescan">Rescan</button></div>
     <span class="acct"><button class="who" id="acct" title="My account: password, 2FA, recovery codes">${esc(S.me.name)}<em>${esc(S.me.role)}</em></button><button class="btn" id="out">Log out</button></span></header><main id="view"></main>`;
   document.querySelectorAll('nav [data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
@@ -287,7 +287,6 @@ async function loadLib(force) {
   const sid = S.sid; S.scanning = true; S.err = null; S.note = null; S.act = { scan: true, meta: null, probe: null }; renderAct(); render();
   try {
     const r = await api.lib.scan(sid, force); if (sid !== S.sid) return;
-    S.quota = r.quota || S.quota; renderQuota();
     api.pop.quota().then(q => { S.popQuota = q; renderPopQuota(); }).catch(() => {});
     if (r.cancelled) { S.note = 'Scan stopped'; toast('Scan stopped'); } else { S.items = r.items; S.perms = r.perms || null; S.subLangs = r.subLangs; S.audioLangs = r.audioLangs; }
   }
@@ -302,27 +301,15 @@ async function stopWork() {
 }
 document.addEventListener('click', e => { if (e.target.closest('[data-stop]')) stopWork(); });
 const resetAt = () => { const d = new Date(); d.setUTCHours(24, 0, 0, 0); return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
-function renderQuota() {
-  const el = $('#quota'), q = S.quota; if (!el) return;
-  if (!q) { el.innerHTML = ''; return; }
-  const bad = q.state === 'exhausted', warn = q.state === 'paused' || q.used / q.limit > 0.9;
-  el.innerHTML = `<span class="perm ${bad ? 'ro' : warn ? 'warn' : 'rw'}" title="${esc(`OMDb requests today: ${q.used} of ${q.limit}. The count resets at 00:00 UTC (${resetAt()} your time).` + (q.state === 'paused' ? ' Automatic loading is paused to keep the last few requests for Assist.' : ''))}">OMDb ${bad ? 'LIMIT' : q.used + '/' + q.limit}</span>`;
-}
-// MDBList requests today, beside the OMDb counter and in Settings
+// MDBList requests today, in the header and in Settings
 const popQuotaText = () => (S.popQuota ? `Used today: ${S.popQuota.used} of ${S.popQuota.limit}, as MDBList counts it for your whole account; resets at 00:00 UTC.` : 'The request count appears after the first lookup of the day.');
 function renderPopQuota() {
   const note = $('#mnote'); if (note) note.textContent = popQuotaText();
-  let el = $('#popquota'); const near = $('#quota');
-  if (!el) { if (!near) return; el = document.createElement('span'); el.id = 'popquota'; near.after(el); }
+  const el = $('#popquota'); if (!el) return;
   const q = S.popQuota;
   if (!q) { el.innerHTML = ''; return; }
   const bad = q.used >= q.limit;
   el.innerHTML = `<span class="perm ${bad ? 'ro' : q.used / q.limit > 0.9 ? 'warn' : 'rw'}" title="${esc(`MDBList requests today: ${q.used} of ${q.limit}. Resets at 00:00 UTC (${resetAt()} your time).`)}">MDBList ${bad ? 'LIMIT' : q.used + '/' + q.limit}</span>`;
-}
-function quotaBanner() {
-  const q = S.quota; if (!q || q.state === 'ok') return '';
-  const waiting = S.items.filter(i => !i.meta).length;
-  return `<div class="warn qb"><b>${q.state === 'exhausted' ? 'OMDb daily limit reached' : 'OMDb limit almost reached'} (${q.used}/${q.limit}).</b> ${waiting ? waiting + ' titles still have no poster or score. ' : ''}NNES stopped asking and will load the rest on the next Rescan after ${resetAt()} (00:00 UTC), ${q.state === 'exhausted' ? 'Assist is off until then' : 'the last requests are kept for Assist'}. Titles that already have data are not requested again.</div>`;
 }
 function accessWord(p) { return !p ? 'Unknown' : p.write ? 'Read + write' : p.read ? 'Read only' : 'No access'; }
 /* ---------- cleanup report: duplicates, missing subtitles, biggest, low quality ---------- */
@@ -456,7 +443,7 @@ function homeView() {
     <div class="tile"><b>${fhd}</b><span>Full HD or better</span></div><div class="tile"><b>${noSubs}</b><span>without subtitles</span></div><div class="tile"><b class="sm">${accessWord(S.perms)}</b><span>your access to this server</span></div></div>
     <div class="charts">
     <section class="panel"><h2>Movies and series</h2>${donut([{ label: 'Movies', value: movies.length, color: '#ff7a1a' }, { label: 'Series', value: shows.length, color: '#a855f7' }])}</section>
-    <section class="panel"><h2>Genres</h2>${genres.length ? donut(genres) : '<div class="empty">Genres appear once metadata is loaded. Add an OMDb key in Settings.</div>'}</section>
+    <section class="panel"><h2>Genres</h2>${genres.length ? donut(genres) : '<div class="empty">Genres appear once metadata is loaded. Add your MDBList key in Settings.</div>'}</section>
     <section class="panel"><h2>Library size</h2>${donut([{ label: 'Movies', value: sizeOf(movies), color: '#ff7a1a' }, { label: 'Series', value: sizeOf(shows), color: '#a855f7' }], fmtSize)}</section>
     <section class="panel"><h2>Video quality</h2>${donut(Object.keys(qc).map(k => ({ label: k, value: qc[k], color: qcol[k] })))}</section>
     <section class="panel"><h2>Audio</h2>${donut(audioData)}</section>
@@ -494,18 +481,25 @@ function libraryView() {
     ${sel('fo', 'Sort by', [['title', 'Title'], ['nnes', 'NNES score'], ['imdb', 'IMDb score'], ['rt', 'Audience score'], ['size', 'Size'], ['year', 'Year']], f.sort)}
     <button class="btn primary pickme" data-pickme title="A random title from what the filters show">Pick me something</button><span class="count" id="cnt"></span><span class="xport"><button class="btn sm" data-export="csv" title="Save the titles shown here as a spreadsheet file">Export CSV</button><button class="btn sm" data-export="html" title="Save the titles shown here as a web page you can share">Export HTML</button></span></div><div id="qb">${quotaBanner()}</div><div class="grid" id="grid"></div>`;
   const bind = (id, key) => $(id).oninput = e => { f[key] = e.target.value; drawGrid(); };
-  $('#view').insertAdjacentHTML('beforeend', '<p class="note" id="popstate"></p><p class="note">Audience score: Rotten Tomatoes Popcornmeter. Data via <a href="#" data-mdblist>MDBList</a>. IMDb ratings via OMDb.</p>');
+  $('#view').insertAdjacentHTML('beforeend', '<p class="note" id="popstate"></p><p class="note">Audience score: Rotten Tomatoes Popcornmeter. Data via <a href="#" data-mdblist>MDBList</a>. IMDb ratings via MDBList.</p>');
   bind('#fq', 'q'); bind('#ft', 'type'); bind('#fg', 'genre'); bind('#fqq', 'quality'); bind('#fs', 'sub'); bind('#fo', 'sort');
   drawGrid();
 }
 function drawGrid() {
   const g = $('#grid'); if (!g) return;
   const a = filtered();
-  const qb = $('#qb'); if (qb) qb.innerHTML = quotaBanner();
   $('#cnt').textContent = `${a.length} of ${S.items.length} titles`;
   drawPopState();
   g.innerHTML = a.length ? a.map(card).join('') : '<div class="empty" style="grid-column:1/-1"><b>Nothing matches</b>Loosen the filters or rescan the server.</div>';
 }
+
+// the services' logos, loaded from where they publish them; the name stands in if a picture cannot be loaded
+const BRANDS = {
+  tmdb: ['TMDB', 'https://www.themoviedb.org/assets/2/v4/logos/v2/blue_square_2-d537fb228cf3ded904ef09b136fe3fec72548ebc1fea3fbbd1ad9e36364db38b.svg'],
+  mdblist: ['MDBList', 'https://cdn.simpleicons.org/mdblist/000000']
+};
+const brand = k => `<span class="brandlogo b-${k}"><img referrerpolicy="no-referrer" data-brand src="${BRANDS[k][1]}" alt="${BRANDS[k][0]} logo"><b>${BRANDS[k][0]}</b></span>`;
+document.addEventListener('error', e => { if (e.target.matches && e.target.matches('img[data-brand]')) e.target.remove(); }, true);
 
 /* ---------- settings ---------- */
 // a collapsible list of languages with ticks; the hidden input carries the chosen keys ("en,hr") so the settings form can send them
@@ -562,20 +556,16 @@ async function settingsView() {
     ${langPicker('audioLangs', 'Audio languages I understand without subtitles', set.audioLangs || [])}
   </div></section>
   <h2 class="grp">Online services</h2>
-  <section class="panel"><h2>Movie details (OMDb)</h2><div class="form">
-    <label class="wide">OMDb API key (free at omdbapi.com)<input name="omdbKey" type="password" value="${esc(set.omdbKey || '')}"></label>
-    <label class="wide">Daily OMDb request limit (free key: 1000)<input name="omdbLimit" inputmode="numeric" value="${esc(set.omdbLimit || 1000)}"></label>
-    <p class="note wide" id="qnote">${S.quota ? `Used today: ${S.quota.used} of ${S.quota.limit}. Counted from this app only; resets at 00:00 UTC.` : ''}</p>
-  </div></section>
-  <section class="panel"><h2>Audience score (MDBList)</h2><div class="form">
+  <section class="panel"><h2>Posters, ratings and trailers (MDBList)</h2><div class="form">
     <label class="wide">MDBList API key (free at mdblist.com, under Preferences)<input name="mdbKey" type="password" autocomplete="off" value="${esc(set.mdbKey || '')}"></label>
-    <p class="note wide">Shows the Rotten Tomatoes Popcornmeter on your titles. A free key allows 1000 lookups a day; scores are kept for 7 days.</p>
+    <p class="note wide">Needed for posters, matching, ratings, trailers and backdrops. A free key allows 1000 requests a day.</p>
+    <p class="note wide brands">${brand('mdblist')} Data via <a href="#" data-mdblist>MDBList</a>.</p>
     <p class="note wide" id="mnote">${esc(popQuotaText())}</p>
   </div></section>
   <section class="panel"><h2>Cast, Coming soon, missing episodes (TMDB, optional)</h2><div class="form">
     <label class="wide">TMDB API key or read access token (free at themoviedb.org, Settings, API)<input name="tmdbKey" type="password" autocomplete="off" value="${esc(set.tmdbKey || '')}"></label>
     <label class="wide">Country for cinema dates (two letters)<input name="tmdbRegion" maxlength="2" value="${esc(set.tmdbRegion || 'HR')}"></label>
-    <p class="note wide">${TMDB_NOTE}</p>
+    <p class="note wide brands">${brand('tmdb')} ${TMDB_NOTE}</p>
   </div></section>
   <section class="panel"><h2>Subtitles (OpenSubtitles)</h2><div class="form">
     <label class="wide">OpenSubtitles API key (for Find subtitles)<input name="osKey" type="password" autocomplete="off" value="${esc(set.osKey || '')}" placeholder="from opensubtitles.com > API consumers"></label>
@@ -885,7 +875,7 @@ function itemMenu(id) {
   });
   main();
   backdrop(M, it);
-  if (m.found && (!m.full || (!m.title && !m.titleTried)) && m.imdbId) {    // cast, director and plot: one OMDb request the first time, cached after that
+  if (m.found && (!m.full || (!m.title && !m.titleTried)) && m.imdbId) {    // cast and director from TMDB the first time, cached after that
     api.meta.more(S.sid, id).then(r => { if (r) it.meta = r; }, err => { more.state = 'error'; more.msg = 'Cast not loaded: ' + err.message; })
       .then(() => { if (M.dlg.querySelector('#morest')) main(); });
   }
@@ -918,13 +908,13 @@ function assistOpen(id) {
   const draw = () => {
     if (!R.list.length) { out.innerHTML = `<div class="empty">${R.note === 'Too many results.' ? 'Too many results. Type a longer title.' : 'No results. Try fewer words or remove the year.'}</div>`; return; }
     const more = R.shown < R.list.length ? `<button class="btn" data-more>Show ${Math.min(STEP, R.list.length - R.shown)} more</button>`
-      : R.list.length < R.total ? `<button class="btn" data-next title="Asks OMDb for the next page">Search more (uses 1 OMDb request)</button>` : '';
+      : R.list.length < R.total ? `<button class="btn" data-next title="Asks for the next page">Search more</button>` : '';
     out.innerHTML = R.list.slice(0, R.shown).map(x => `<button class="res" data-imdb="${esc(x.imdbId)}">
       ${x.poster ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(x.poster)}" alt="">` : '<div class="noposter">No poster</div>'}<b>${esc(x.title)}</b><small>${esc(x.year)} &middot; ${esc(x.type)}</small></button>`).join('')
       + (more ? `<div class="morebox">${more}<small>${R.shown} of ${R.list.length}${R.total > R.list.length ? ' loaded, ' + R.total + ' found' : ''}</small></div>` : '');
   };
   const search = async () => {
-    out.innerHTML = `<div class="loading small">${logo(4, true)}<p>Searching OMDb...</p></div>`;
+    out.innerHTML = `<div class="loading small">${logo(4, true)}<p>Searching MDBList...</p></div>`;
     try { const r = await api.meta.search(query(1)); Object.assign(R, { list: r.results, total: r.total, shown: Math.min(STEP, r.results.length), page: 1, note: r.note }); draw(); }
     catch (err) { out.innerHTML = `<div class="empty"><b>Search failed</b>${esc(err.message)}</div>`; }
   };
@@ -962,7 +952,6 @@ let t = null;
 function refreshView() { if (S.view === 'library' && $('#grid')) drawGrid(); else if (S.view === 'home' && !S.scanning) homeView(); else if (S.view === 'cleanup' && !S.scanning) cleanupView(); }
 const later = () => { clearTimeout(t); t = setTimeout(refreshView, 400); };
 api.onMeta(d => { if (d.sid !== S.sid) return; const it = S.items.find(i => i.id === d.id); if (it) it.meta = d.meta; later(); });
-api.onMetaQuota(q => { const was = S.quota && S.quota.state; S.quota = { ...S.quota, ...q }; renderQuota(); if (q.state && q.state !== 'ok' && was !== q.state) { S.act.meta = null; renderAct(); toast(q.state === 'exhausted' ? 'OMDb daily limit reached. Poster loading paused until tomorrow.' : 'OMDb limit almost reached. Poster loading paused.', true); later(); } });
 api.onMetaProgress(p => { if (p.sid !== S.sid) return; S.act.meta = !p.paused && p.done < p.total ? p : null; renderAct(); if (!S.act.meta) later(); });
 api.onProbe(d => { if (d.sid !== S.sid) return; const it = S.items.find(i => i.id === d.id); if (it && d.info) Object.assign(it, d.info); later(); });
 api.onUpdate(renderUpdate);

@@ -1,7 +1,7 @@
 'use strict';
 /* Help tab (manual, suggestions, bug reports) and the "What's new" window. */
 const HELP = [
-  ['Getting started', 'An admin adds a server under <b>Settings</b> (direct NFS needs only the address and the export path), then presses <b>Rescan</b>. Titles, sizes and formats come from the files; posters and ratings need the keys under Settings, Online services.'],
+  ['Getting started', 'An admin adds a server under <b>Settings</b> (direct NFS needs only the address and the export path), then presses <b>Rescan</b>. Titles, sizes and formats come from the files; posters and ratings need a free MDBList key under Settings, Online services.'],
   ['Library', 'Search and filter at the top. Click a title for details, <b>Play</b> and <b>Play trailer</b>. <b>Pick me something</b> chooses from what the filters show. <b>Export</b> saves that list.'],
   ['Ratings', '<b>IMDb</b> is the IMDb rating. The popcorn bucket is the Rotten Tomatoes audience score (click "Audience –" to see why one is missing). <b>NNES</b> is 60% IMDb + 40% audience; <b>*</b> means only one of them is known. Netherite 85+, Diamond 75+, Gold 65+, Iron 50+, Stone below.'],
   ['Subtitles and languages', 'Flags show subtitle languages. Set your languages in Settings. Audio you understand counts as not needing subtitles. Admins can search OpenSubtitles from a title\'s details.'],
@@ -14,7 +14,8 @@ const HELP = [
 function helpView() {
   const v = $('#view');
   v.onclick = null;
-  v.innerHTML = `<div class="cols"><section class="panel"><h2>Manual</h2>${HELP.map(([t, x], i) => `<details${i ? '' : ' open'}><summary><b>${t}</b></summary><p>${x}</p></details>`).join('')}</section>
+  v.innerHTML = `<div class="cols"><section class="panel"><h2>Data sources</h2><p class="brands">${brand('mdblist')} Posters, ratings and trailers: data via MDBList.</p><p class="brands">${brand('tmdb')} Cast, Coming soon and posters. This product uses the TMDB API but is not endorsed or certified by TMDB.</p><p>Subtitles: OpenSubtitles.com. IMDb and Rotten Tomatoes are trademarks of their owners.</p></section>
+    <section class="panel"><h2>Manual</h2>${HELP.map(([t, x], i) => `<details${i ? '' : ' open'}><summary><b>${t}</b></summary><p>${x}</p></details>`).join('')}</section>
     <section class="panel"><h2>Suggest or report a bug</h2><form class="form" id="rep">
       <label class="wide">What is it<select name="kind"><option value="bug">Something is broken</option><option value="idea">A suggestion</option></select></label>
       <label class="wide">Short title<input name="title" maxlength="100" required></label>

@@ -4,8 +4,6 @@ const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const { execFile } = require('child_process');
 const os = require('os');
 const sc = require('./scanner'), nfsc = require('./nfs'), media = require('./media'), tools = require('./tools');
-const omdbMod = require('./omdb');
-let omdbm;   // created below, once the request counter exists
 
 let win, session = null;
 const scans = new Map();        // serverId -> items (in-memory scan result)
@@ -252,9 +250,10 @@ H('settings:get', 'admin', () => { const { osToken, osPassEnc, understand, ...re
 const cleanKey = k => String(k || '').replace(/["'`]/g, '').replace(/^\s*api-?key\s*[:=]/i, '').replace(/[\s\u200b-\u200f\u2060\ufeff]/g, '');
 H('settings:set', 'admin', s => {
   const old = rd('settings.json', {}), osUser = String(s.osUser || '').trim();
-  const next = { ...old, omdbKey: String(s.omdbKey || '').trim(), probeTool: String(s.probeTool || '').trim(), omdbLimit: parseInt(s.omdbLimit, 10) || 1000, playerPath: String(s.playerPath || '').trim(), playMode: s.playMode === 'drive' ? 'drive' : 'stream',
+  const next = { ...old, probeTool: String(s.probeTool || '').trim(), playerPath: String(s.playerPath || '').trim(), playMode: s.playMode === 'drive' ? 'drive' : 'stream',
     osKey: cleanKey(s.osKey), osUser, osLimit: parseInt(s.osLimit, 10) || '' };
   const pick = v => [...new Set(String(v).split(',').map(LG.legacy).filter(LG.known))];
+  delete next.omdbKey; delete next.omdbLimit;                      // OMDb is no longer used
   if (s.mdbKey !== undefined) next.mdbKey = cleanKey(s.mdbKey);
   if (s.tmdbKey !== undefined) next.tmdbKey = cleanKey(s.tmdbKey);
   if (/^[A-Za-z]{2}$/.test(s.tmdbRegion || '')) next.tmdbRegion = s.tmdbRegion.toUpperCase();
@@ -388,28 +387,7 @@ async function probeRun(s, items, token) {
   flush('probe.json'); if (live()) prog();
 }
 
-/* ---------- OMDb metadata (IMDb score, Rotten Tomatoes, poster, genres) ---------- */
-/* Every request is counted per UTC day (OMDb resets at 00:00 UTC). Automatic loading pauses while RESERVE requests are left,
-   so Assist always keeps working; a refusal from OMDb itself marks the day as used up. */
-const RESERVE = 25, QUOTA_RE = /limit|invalid api/i;
-const dayKey = () => new Date().toISOString().slice(0, 10);
-const limitOf = () => Math.max(50, parseInt(rd('settings.json', {}).omdbLimit, 10) || 1000);
-function usage() { const u = mem('usage.json'); if (u.day !== dayKey()) { u.day = dayKey(); u.count = 0; u.blocked = false; } return u; }
-function quota(state) {
-  const u = usage(), limit = limitOf(), left = Math.max(0, limit - u.count);
-  const st = u.blocked || left <= 0 ? 'exhausted' : left <= RESERVE ? 'paused' : 'ok';
-  return { used: Math.min(u.count, limit), limit, left, state: state || st };
-}
-omdbm = omdbMod.make(async url => {
-  const u = usage(); u.count++;
-  const r = await omdbMod.defaultGet(url);
-  if (r && r.Response === 'False' && QUOTA_RE.test(r.Error || '')) { u.blocked = true; u.count = Math.max(u.count, limitOf()); }
-  if (u.count % 5 === 0) flush('usage.json');
-  send('meta-quota', quota());
-  return r;
-});
-const needQuota = () => { const q = quota(); if (q.state === 'exhausted') throw new Error(`OMDb daily limit reached (${q.used}/${q.limit}). It resets at 00:00 UTC.`); };
-H('meta:quota', 'user', () => quota());
+/* ---------- title details (MDBList: poster, IMDb score, genres; TMDB: cast and director) ---------- */
 // Free space of the filesystem behind the library folder: NFS FSSTAT, or statfs on the mapped drive
 H('disk:get', 'user', async id => {
   const s = getServer(id);
@@ -433,36 +411,29 @@ H('export:save', 'user', async (kind, text) => {
 const cacheKey = it => `${it.type}|${it.title.toLowerCase()}|${it.year || ''}`;
 const ovKey = (sid, id) => sid + '|' + id;
 const metaOf = (sid, it) => mem('overrides.json')[ovKey(sid, it.id)] || mem('cache.json')[cacheKey(it)] || null;
-const omdbKey = () => { const k = rd('settings.json', {}).omdbKey; if (!k) throw new Error('Add your OMDb API key in Settings first.'); return k; };
-
 async function enrich(sid, items, token) {
-  const key = rd('settings.json', {}).omdbKey;
-  if (!key) return;
+  if (!rd('settings.json', {}).mdbKey) return;
   const cache = mem('cache.json'), ov = mem('overrides.json');
   const pending = items.filter(it => !ov[ovKey(sid, it.id)] && !cache[cacheKey(it)]);
-  let n = 0;
+  let n = 0, bad = 0;
   const live = () => enrichToken.get(sid) === token;
   const prog = () => { if (live()) send('meta-progress', { sid, done: n, total: pending.length }); };
-  const pause = (state) => { if (live()) { send('meta-progress', { sid, done: 0, total: 0, paused: true }); send('meta-quota', { ...quota(state), waiting: pending.length - n }); } };
   if (!pending.length) return;
-  if (quota().state !== 'ok') return pause();
   prog();
-  try {
-    for (const it of pending) {
-      if (!live()) return;
-      if (quota().state !== 'ok') { flush('cache.json'); return pause(); }
-      const k = cacheKey(it);
-      if (!cache[k]) { cache[k] = await omdbm.lookup(key, it); }
-      send('meta', { sid, id: it.id, meta: cache[k] });
-      n++; prog();
-      if (n % 10 === 0) flush('cache.json');
+  for (const it of pending) {
+    if (!live()) return;
+    const k = cacheKey(it);
+    try {
+      if (!cache[k]) cache[k] = await popcorn.lookup(it);
+      send('meta', { sid, id: it.id, meta: cache[k] }); bad = 0;
+    } catch (e) {
+      // one odd title is skipped; a refused key, the daily limit or a dead connection stops the run
+      if (e.stop || ++bad >= 5) { flush('cache.json'); if (live()) { send('meta-progress', { sid, done: 0, total: 0, paused: true }); send('meta-error', e.message); } return; }
     }
-  } catch (e) {
-    flush('cache.json'); flush('usage.json');
-    if (QUOTA_RE.test(e.message)) { const u = usage(); u.blocked = true; return pause('exhausted'); }   // not an error: wait for tomorrow
-    send('meta-progress', { sid, done: 0, total: 0, paused: true }); send('meta-error', e.message); return;
+    n++; prog();
+    if (n % 10 === 0) flush('cache.json');
   }
-  flush('cache.json'); flush('usage.json'); prog();
+  flush('cache.json'); prog();
 }
 
 // Audience score (Popcornmeter) from MDBList, asked for by the window as titles appear
@@ -487,7 +458,7 @@ const TM = require('./tmdb');
 const tmdb = TM.make({ key: () => rd('settings.json', {}).tmdbKey || '', store: () => mem('tmdb.json'), save: () => flush('tmdb.json') });
 const region = () => rd('settings.json', {}).tmdbRegion || 'HR';
 H('coming:list', 'user', async (tab, month) => {
-  const r = tab === 'cinemas' ? await tmdb.cinemas(region()) : tab === 'tv' ? await tmdb.onTv() : await tmdb.calendar(String(month), region());
+  const r = tab === 'cinemas' ? await tmdb.cinemas(region()) : tab === 'premieres' ? await tmdb.premieres() : await tmdb.calendar(String(month), region());
   flush('tmdb.json'); return r;
 });
 H('coming:open', 'user', (show, id) => {
@@ -508,44 +479,34 @@ H('coming:missing', 'user', async sid => {
 });
 
 // Assist: manual search and choice (admin only). Choices are stored per library item and survive rescans.
-H('meta:search', 'admin', args => { needQuota(); return omdbm.search(omdbKey(), args || {}); });
+H('meta:search', 'admin', async args => {
+  const r = await popcorn.search(args || {});
+  // MDBList's search has no pictures: with a TMDB key they are added, without one the list is text only
+  if (rd('settings.json', {}).tmdbKey) {
+    await Promise.all(r.results.slice(0, 10).map(async x => { try { x.poster = await tmdb.poster(x.imdbId); } catch { /* the title is enough to choose by */ } }));
+    flush('tmdb.json');
+  }
+  return r;
+});
 H('meta:assign', 'admin', async (sid, itemId, imdbId) => {
-  needQuota();
-  const meta = { ...(await omdbm.details(omdbKey(), imdbId)), manual: true };
+  const it = (scans.get(sid) || []).find(i => i.id === itemId);
+  const meta = { ...(await popcorn.details(imdbId, it && it.type)), manual: true };
   mem('overrides.json')[ovKey(sid, itemId)] = meta; flush('overrides.json');
   return meta;
 });
-// Cast, director, plot: fetched once per title when its menu is opened (1 OMDb request), then kept in the cache.
-const moreBusy = new Map();
+// Cast and director: fetched once per title when its menu is opened, then kept in the cache.
 H('meta:more', 'user', async (sid, itemId) => {
   const it = (scans.get(sid) || []).find(i => i.id === itemId);
   if (!it) throw new Error('Title not found. Rescan and try again.');
   const meta = metaOf(sid, it);
-  if (!meta || !meta.imdbId) return meta;
-  const hasCast = !!(meta.cast && meta.cast.length);
-  if (meta.full && (meta.title || meta.titleTried) && (hasCast || meta.castTried || !rd('settings.json', {}).tmdbKey)) return meta;
-  // cast and director come from TMDB when there is a key for it
-  if (!hasCast && rd('settings.json', {}).tmdbKey) {
-    const c = await tmdb.credits(meta.imdbId); flush('tmdb.json');
-    const extra = { ...(c || {}), full: true, castTried: true, titleTried: true };
-    const ov = mem('overrides.json'), cache = mem('cache.json');
-    if (ov[ovKey(sid, itemId)]) { Object.assign(ov[ovKey(sid, itemId)], extra); flush('overrides.json'); }
-    else if (cache[cacheKey(it)]) { Object.assign(cache[cacheKey(it)], extra); flush('cache.json'); }
-    return metaOf(sid, it);
-  }
-  if (!rd('settings.json', {}).omdbKey) return { ...meta, full: true };
-  const k = sid + '|' + itemId;
-  if (!moreBusy.has(k)) moreBusy.set(k, (async () => {
-    needQuota();
-    const d = await omdbm.details(omdbKey(), meta.imdbId);
-    const extra = Object.fromEntries(Object.entries(d).filter(([key]) => ['full', 'directors', 'cast', 'writers', 'plot', 'runtime', 'rated', 'awards', 'country', 'language'].includes(key)));
-    if (!meta.title) Object.assign(extra, { titleTried: true }, d.title ? { title: d.title } : {}, d.year && !meta.year ? { year: d.year } : {});
-    const ov = mem('overrides.json'), cache = mem('cache.json');
-    if (ov[ovKey(sid, itemId)]) { Object.assign(ov[ovKey(sid, itemId)], extra); flush('overrides.json'); }
-    else if (cache[cacheKey(it)]) { Object.assign(cache[cacheKey(it)], extra); flush('cache.json'); }
-    return metaOf(sid, it);
-  })().finally(() => moreBusy.delete(k)));
-  return moreBusy.get(k);
+  // cast and director are not in MDBList: they come from TMDB when there is a key for it
+  if (!meta || !meta.imdbId || (meta.cast && meta.cast.length) || meta.castTried || !rd('settings.json', {}).tmdbKey) return meta;
+  const c = await tmdb.credits(meta.imdbId); flush('tmdb.json');
+  const extra = { ...(c || {}), full: true, castTried: true };
+  const ov = mem('overrides.json'), cache = mem('cache.json');
+  if (ov[ovKey(sid, itemId)]) { Object.assign(ov[ovKey(sid, itemId)], extra); flush('overrides.json'); }
+  else if (cache[cacheKey(it)]) { Object.assign(cache[cacheKey(it)], extra); flush('cache.json'); }
+  return metaOf(sid, it);
 });
 H('meta:imdb', 'user', id => {
   if (!/^tt\d{5,10}$/.test(String(id))) throw new Error('Bad IMDb id');
@@ -581,7 +542,7 @@ H('lib:scan', 'user', async (id, force) => {
   enrichToken.set(id, token); probeToken.set(id, token);
   enrich(id, items, token);
   probeRun(s, items, token);
-  return { items: out, perms: permsOf.get(id) || null, quota: quota(), ...myLangs() };
+  return { items: out, perms: permsOf.get(id) || null, ...myLangs() };
 });
 
 /* ---------- audio language: read from the file, or stated by hand ---------- */

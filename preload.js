@@ -51,8 +51,7 @@ contextBridge.exposeInMainWorld('api', {
     assign: (sid, id, imdbId) => call('meta:assign', sid, id, imdbId),
     reset: (sid, id) => call('meta:reset', sid, id),
     more: (sid, id) => call('meta:more', sid, id),
-    imdb: id => call('meta:imdb', id),
-    quota: () => call('meta:quota')
+    imdb: id => call('meta:imdb', id)
   },
   subs: { status: () => call('sub:status'), login: (u, pw, rem) => call('sub:login', u, pw, !!rem), logout: () => call('sub:logout'), test: () => call('sub:test'), saveAs: (fid, name) => call('sub:saveas', fid, name), search: (sid, id, rel) => call('sub:search', sid, id, rel), download: (sid, id, rel, code, fid) => call('sub:download', sid, id, rel, code, fid) },
   disk: { get: id => call('disk:get', id) },
@@ -77,7 +76,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   onFiles: on('fm-queue'),
   lib: { scan: (id, force) => call('lib:scan', id, !!force), cancel: id => call('lib:cancel', id) },
-  onMeta: on('meta'), onMetaError: on('meta-error'), onMetaProgress: on('meta-progress'), onMetaQuota: on('meta-quota'),
+  onMeta: on('meta'), onMetaError: on('meta-error'), onMetaProgress: on('meta-progress'),
   audio: { set: (sid, id, lang) => call('audio:set', sid, id, lang) },
   update: { state: () => call('update:state'), check: () => call('update:check'), download: () => call('update:download'), install: () => call('update:install') },
   onUpdate: on('update'),

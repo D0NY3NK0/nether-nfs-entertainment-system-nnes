@@ -176,3 +176,8 @@ To build on your own PC instead, run `build.bat`; the files appear in `dist`. A 
 ## Terms of use and disclaimer
 NNES manages files on your own server. It contains no content and no torrent search or site lists. Use it only with material you have the right to use;
 using it to infringe copyright is not permitted. It is provided "as is". The full terms, also shown by the installer, are in [build/license.txt](build/license.txt).
+
+## Data sources
+NNES needs one free key, from [MDBList](https://mdblist.com): posters, matching, ratings, trailers and backdrops. Data via MDBList.
+A [TMDB](https://www.themoviedb.org) key is optional and adds cast and director, posters in Assist, Coming soon and missing episodes.
+This product uses the TMDB API but is not endorsed or certified by TMDB.

@@ -3,6 +3,7 @@
 const CS = { tab: 'cinemas', month: null, data: [], missing: null };
 const TMDB_NOTE = 'This product uses the TMDB API but is not endorsed or certified by TMDB.';
 const plainName = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/^(the|a|an) /, '').trim();
+const sources = () => `<p class="note brands">${brand('tmdb')} ${TMDB_NOTE}</p>`;
 function inLibrary(x) {
   const n = plainName(x.title), y = +(x.date || '').slice(0, 4);
   return S.items.some(i => (i.type === 'show') === x.show && (plainName(i.title) === n || plainName(i.meta && i.meta.title) === n) && (x.show || !i.year || !y || Math.abs(i.year - y) <= 1));
@@ -14,8 +15,8 @@ const shift = (m, by) => { const d = new Date(+m.slice(0, 4), +m.slice(5) - 1 + 
 function comingView() {
   const v = $('#view');
   CS.month = CS.month || thisMonth();
-  v.innerHTML = `<div class="bar tabs">${[['cinemas', 'In cinemas'], ['tv', 'On TV'], ['calendar', 'Calendar'], ['missing', 'Missing episodes']].map(([k, t]) => `<button class="btn${k === CS.tab ? ' on' : ''}" data-cs="${k}">${t}</button>`).join('')}</div>
-    <div id="cs"></div><p class="note">${TMDB_NOTE}</p>`;
+  v.innerHTML = `<div class="bar tabs">${[['cinemas', 'In cinemas'], ['premieres', 'Series premieres'], ['calendar', 'Calendar'], ['missing', 'Missing episodes']].map(([k, t]) => `<button class="btn${k === CS.tab ? ' on' : ''}" data-cs="${k}">${t}</button>`).join('')}</div>
+    <div id="cs"></div>${sources()}`;
   v.onclick = e => {
     const t = e.target.closest('[data-cs]'); if (t) { CS.tab = t.dataset.cs; return comingView(); }
     const m = e.target.closest('[data-month]'); if (m) { CS.month = shift(CS.month, +m.dataset.month); return loadComing(); }
@@ -35,7 +36,7 @@ async function loadComing() {
   CS.data = data;
   if (tab === 'calendar') return drawCalendar();
   el().innerHTML = data.length ? `<div class="grid">${data.map((x, i) => `<article class="soon" data-item="${i}"><div class="poster">${x.poster ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(x.poster)}" alt="">` : `<div class="noposter">${esc(x.title)}</div>`}${inLibrary(x) ? '<span class="have">IN LIBRARY</span>' : ''}</div>
-    <h3>${esc(x.title)}</h3><small>${niceDate(x.date)}</small></article>`).join('')}</div>` : '<div class="panel empty">TMDB lists nothing here.</div>';
+    <h3>${esc(x.title)}</h3><small>${niceDate(x.date)}${x.season ? ' &middot; ' + (x.season > 1 ? 'Season ' + x.season : 'New series') : ''}</small></article>`).join('')}</div>` : '<div class="panel empty">TMDB lists nothing here.</div>';
 }
 function drawCalendar() {
   const [y, m] = CS.month.split('-').map(Number), first = (new Date(y, m - 1, 1).getDay() + 6) % 7, days = new Date(y, m, 0).getDate();
