@@ -47,7 +47,7 @@ function fmDraw() {
   el.innerHTML = `<div class="fmbar">${b('up', 'Up', !!FM.dir && !FM.loading)}${b('refresh', 'Refresh', !FM.loading)}<span class="gap"></span>
       ${b('mkdir', 'New folder', here)}${b('rename', 'Rename', idle && n === 1)}${b('copy', 'Copy to...', sel)}${b('move', 'Move to...', sel)}${b('delete', 'Delete', sel, 'danger')}</div>
     <div class="fmbar">${b('upfiles', 'Upload files', here)}${b('upfolder', 'Upload folder', here)}${b('download', 'Download', !FM.busy && !FM.loading && n > 0)}${FM.torrents ? b('torrent', 'Torrent', here) : ''}<span class="sep"></span>
-      ${b('convert', 'Convert to EAC3', vid)}${b('translate', 'Translate subtitle', idle && n === 1 && /\.srt$/i.test([...FM.sel][0]))}${b('batch', 'Batch rename', here)}${b('tidy', 'Tidy up', here)}<span class="gap"></span>${b('log', 'Activity', idle)}${b('bin', 'Recycle bin', idle)}</div>
+      ${b('convert', 'Convert to EAC3', vid)}${b('batch', 'Batch rename', here)}${b('tidy', 'Tidy up', here)}<span class="gap"></span>${b('log', 'Activity', idle)}${b('bin', 'Recycle bin', idle)}</div>
     <div class="crumbs">${crumbs}</div>
     ${ro ? '<p class="warn">This server is read-only for this PC, so files cannot be changed.</p>' : ''}
     ${FM.loading ? '<div class="empty">Reading the folder...</div>' : FM.error ? `<div class="empty"><b>Cannot read this server</b>${esc(FM.error)}</div>`
@@ -58,7 +58,7 @@ function fmDraw() {
 function fmClick(e) {
   const cd = e.target.closest('[data-cd]'); if (cd) return fmLoad(cd.dataset.cd);
   const act = e.target.closest('[data-fm]');
-  if (act) return ({ up: () => fmLoad(FM.dir.includes('/') ? FM.dir.slice(0, FM.dir.lastIndexOf('/')) : ''), refresh: () => fmLoad(FM.dir), mkdir: fmMkdir, rename: fmRename, copy: () => fmPick('copy'), move: () => fmPick('move'), delete: fmDelete, bin: fmBin, log: fmLog, batch: fmBatch, tidy: fmTidy, convert: fmConvert, translate: fmTranslate, torrent: fmTorrent, upfiles: () => api.files.pick('files').then(fmUpload), upfolder: () => api.files.pick('folder').then(fmUpload), download: fmDownload })[act.dataset.fm]();
+  if (act) return ({ up: () => fmLoad(FM.dir.includes('/') ? FM.dir.slice(0, FM.dir.lastIndexOf('/')) : ''), refresh: () => fmLoad(FM.dir), mkdir: fmMkdir, rename: fmRename, copy: () => fmPick('copy'), move: () => fmPick('move'), delete: fmDelete, bin: fmBin, log: fmLog, batch: fmBatch, tidy: fmTidy, convert: fmConvert, torrent: fmTorrent, upfiles: () => api.files.pick('files').then(fmUpload), upfolder: () => api.files.pick('folder').then(fmUpload), download: fmDownload })[act.dataset.fm]();
   if (e.target.closest('[data-all]')) { FM.sel = new Set(e.target.checked ? FM.data.entries.map(x => x.name) : []); return fmDraw(); }
   const tr = e.target.closest('tr[data-n]'); if (!tr) return;
   const names = FM.data.entries.map(x => x.name), name = tr.dataset.n;
@@ -315,30 +315,6 @@ async function fmNeed(M, key, label, size, then) {
     try { await api.files.getTool(key); then(); } catch (err) { toast(err.message, true); M.close(); }
   };
 }
-async function fmTranslate() {
-  const name = [...FM.sel][0], path = fmPath(name), M = openModal();
-  let st; try { st = await api.translate.status(); } catch (err) { toast(err.message, true); return M.close(); }
-  if (!st.hasKey) return M.set(`${head('Translate subtitle')}<p class="note">Add your Microsoft Translator key and region in Settings first.</p>`);
-  const last = lsGet('trto') || 'hr';
-  M.set(`${head('Translate subtitle', false)}<p class="note"><b>${esc(name)}</b></p>
-    <label>Translate into<select id="trto">${st.targets.map(t => `<option value="${t[0]}"${t[0] === last ? ' selected' : ''}>${esc(t[1])}</option>`).join('')}</select></label>
-    <p class="note">Free allowance: <b>${st.used.toLocaleString('en')}</b> of ${st.limit.toLocaleString('en')} characters used this month on this PC. A film usually takes a few dozen thousand.</p>
-    <p class="note">The new file is saved next to this one with the same timing. Machine translation makes mistakes, especially with slang and jokes.</p>
-    <p class="note" id="trp">Translated by Microsoft Translator.</p>
-    <div class="acts"><button class="btn primary" data-go>Translate</button><button class="btn" data-do="close">Cancel</button></div>`);
-  const go_ = M.dlg.querySelector('[data-go]'), sel = M.dlg.querySelector('#trto'), note_ = M.dlg.querySelector('#trp'), cancel = M.dlg.querySelector('[data-do]');
-  cancel.onclick = M.close;
-  go_.onclick = async () => {
-    lsSet('trto', sel.value); go_.disabled = true; sel.disabled = true; cancel.textContent = 'Close';
-    note_.textContent = 'Translating... a film takes a few minutes. You can close this window.';
-    TR.note = note_;
-    try { const r = await api.translate.run(S.sid, path, sel.value); M.close(); toast(`Saved ${r.name} (${r.chars.toLocaleString('en')} characters)`); S.stale = true; if (S.view === 'files') fmLoad(FM.dir); }
-    catch (err) { toast(err.message, true); note_.textContent = err.message; go_.disabled = false; sel.disabled = false; }
-  };
-}
-const TR = { note: null };
-api.translate.onProgress(p => { if (TR.note) TR.note.textContent = `Translating... ${Math.round(p.i / p.of * 100)}%. You can close this window.`; });
-const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } }, lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* not kept */ } };
 function fmConvert() {
   const M = openModal(), paths = [...FM.sel].filter(fmIsVideo).map(fmPath);
   fmNeed(M, 'ffmpeg', 'FFmpeg', '180 MB', () => {

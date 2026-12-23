@@ -256,8 +256,7 @@ H('settings:set', 'admin', s => {
   delete next.omdbKey; delete next.omdbLimit;                      // OMDb is no longer used
   if (s.mdbKey !== undefined) next.mdbKey = cleanKey(s.mdbKey);
   if (s.tmdbKey !== undefined) next.tmdbKey = cleanKey(s.tmdbKey);
-  if (s.trKey !== undefined) next.trKey = cleanKey(s.trKey);
-  if (s.trRegion !== undefined) next.trRegion = String(s.trRegion).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40);
+  delete next.trKey; delete next.trRegion;                          // the translator was removed
   if (/^[A-Za-z]{2}$/.test(s.tmdbRegion || '')) next.tmdbRegion = s.tmdbRegion.toUpperCase();
   if (['on', 'off'].includes(s.updateAuto)) next.updateAuto = s.updateAuto;
   if (['stable', 'beta'].includes(s.updateChannel)) next.updateChannel = s.updateChannel;
@@ -1123,36 +1122,6 @@ async function osToken(c) {            // the login token lasts about a day; ren
   return null;                          // anonymous: counts against the API key's own (smaller) limit
 }
 const noteQuota = (st, r) => { if (r.remaining != null) st.remaining = r.remaining; if (r.resetAt) st.resetAt = r.resetAt; flush('subq.json'); };
-
-/* ---------- subtitle translation (Microsoft Translator, the person's own key) ---------- */
-const tr = require('./translate');
-const trMonth = () => new Date().toISOString().slice(0, 7);
-const trUsed = () => { const u = rd('translate.json', {}); return u.month === trMonth() ? u.used : 0; };
-let trBusy = false;
-H('translate:status', 'admin', () => ({ hasKey: !!rd('settings.json', {}).trKey, used: trUsed(), limit: tr.FREE, targets: tr.TARGETS }));
-H('translate:run', 'admin', async (sid, rel, to) => {
-  const set = rd('settings.json', {});
-  if (!set.trKey) throw new Error('Add your Microsoft Translator key in Settings first.');
-  if (!tr.TARGETS.some(t => t[0] === to)) throw new Error('Unknown language');
-  const s = rd('servers.json', []).find(x => x.id === sid);
-  const path_ = segs(rel).join('/');
-  if (!s || !/\.srt$/i.test(path_)) throw new Error('Select one .srt subtitle');
-  needWrite(sid);
-  if (trBusy) throw new Error('Another translation is still running');
-  const out = join(dirOf(path_), tr.nameFor(baseOf(path_), to));
-  trBusy = true;
-  try {
-    const data = await withFs(s, async f => { if (await f.exists(out)) throw new Error('"' + baseOf(out) + '" already exists. Rename or delete it first.'); return f.readFile(path_); });
-    const cues = tr.parseSrt(OS.decodeSub(data));
-    if (!cues.length) throw new Error('No subtitle lines were found in this file');
-    const size = tr.sizeOf(cues);
-    if (trUsed() + size > tr.FREE) throw new Error(`This needs ${size.toLocaleString('en')} characters, and only ${Math.max(0, tr.FREE - trUsed()).toLocaleString('en')} of this month's free allowance are left.`);
-    const done = await tr.translate({ cues, to, key: set.trKey, region: set.trRegion,
-      count: n => wr('translate.json', { month: trMonth(), used: trUsed() + n }), progress: (i, of) => send('translate-progress', { i, of }) });
-    await withFs(s, async f => { await f.writeFile(out, Buffer.from('\ufeff' + tr.buildSrt(done), 'utf8')); await note(f, 'translate', `Translated ${baseOf(path_)} to ${baseOf(out)}`); });
-    return { name: baseOf(out), used: trUsed(), chars: size };
-  } finally { trBusy = false; }
-});
 
 H('sub:status', 'admin', () => { const set = rd('settings.json', {}); return { configured: !!set.osKey, quota: subQuota(), canRemember: canRemember(), remembered: !!set.osPassEnc, user: set.osUser || '' }; });
 H('sub:test', 'admin', async () => {          // free: no download is spent

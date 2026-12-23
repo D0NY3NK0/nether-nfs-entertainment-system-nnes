@@ -582,10 +582,6 @@ async function settingsView() {
     <label class="wide">Country for cinema dates (two letters)<input name="tmdbRegion" maxlength="2" value="${esc(set.tmdbRegion || 'HR')}"></label>
     <p class="note wide brands">${brand('tmdb')} ${TMDB_NOTE}</p>
   </div></section>
-  <section class="panel"><h2>Subtitle translation (Microsoft Translator)</h2><div class="form">
-    <label class="wide">Key<input name="trKey" type="password" autocomplete="off" value="${esc(set.trKey || '')}" placeholder="from your Azure Translator resource"></label>
-    <label>Region<input name="trRegion" autocomplete="off" value="${esc(set.trRegion || '')}" placeholder="for example westeurope"></label>
-    <p class="note wide">Used by Files, Translate subtitle. In the Azure portal create a Translator resource on the free F0 tier (2 million characters a month), then copy its key and region here.</p></div></section>
   <section class="panel"><h2>Subtitles (OpenSubtitles)</h2><div class="form">
     <label class="wide">OpenSubtitles API key (for Find subtitles)<input name="osKey" type="password" autocomplete="off" value="${esc(set.osKey || '')}" placeholder="from opensubtitles.com > API consumers"></label>
     <h3 class="sub">Your account (optional: raises the daily limit from 5 to 20)</h3>

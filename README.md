@@ -182,6 +182,5 @@ NNES needs one free key, from [MDBList](https://mdblist.com): posters, matching,
 A [TMDB](https://www.themoviedb.org) key is optional and adds cast and director, posters in Assist, Coming soon and missing episodes.
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
-## Platforms, collections and translation
+## Platforms and collections
 - **Platform filter** and **Collections** use TMDB (your own key). Streaming availability data is provided by **JustWatch**.
-- **Translate subtitle** (Files) uses Microsoft Translator with your own Azure key and region. The free F0 tier allows 2 million characters a month.
