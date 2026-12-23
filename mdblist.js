@@ -212,21 +212,23 @@ function make({ store, save, key, send, usage = () => ({}), saveUsage = () => {}
     },
     // which title is this library item { title, year, type, dir }? Searches only: { id, type, fuzzy } or null
     async match(it) {
-      const { wants, queries } = variants(it);
+      const { wants, queries, short } = variants(it);
       const yearOk = x => !it.year || !x.year || Math.abs(x.year - it.year) <= 1;
       const found = new Map();
       let loose = null, spent = 0;
-      const plan = [...(it.year ? [[queries[0], it.year]] : []), ...queries.map(q => [q, null])];
-      for (const [q, y] of plan) {
-        if (spent >= 4) break;                                       // a hard title never costs more than this
+      const plan = [...(it.year ? [[queries[0], it.year]] : []), ...queries.map(q => [q, null])].slice(0, 4);
+      // parts of the name, narrowed by the year: only an answer that fits the whole name counts
+      plan.push(...short.map(q => [q, it.year || null, true]));
+      for (const [q, y, part] of plan) {
+        if (spent >= 7) break;                                       // a hard title never costs more than this
         spent++;
         const hits = (await ask('/search/' + kind(it.type), { query: q, ...(y ? { year: y } : {}) }, patient)).filter(idOf);
-        loose = loose || hits.find(yearOk) || null;
+        if (!part) loose = loose || hits.find(yearOk) || null;
         for (const x of hits) { const t = tier(x.title, wants); if (t < Infinity && !found.has(idOf(x))) found.set(idOf(x), { ...x, t }); }
         if ([...found.values()].some(x => x.t <= 1 && yearOk(x))) break;
       }
-      const best = [...found.values()].sort((a, b) => (yearOk(a) ? 0 : 1) - (yearOk(b) ? 0 : 1) || Math.floor(a.t) - Math.floor(b.t) || (b.score || 0) - (a.score || 0))[0];
-      if (best) return { id: idOf(best), type: it.type, fuzzy: best.t >= 2 || !yearOk(best) };
+      const best = [...found.values()].sort((a, b) => (yearOk(a) ? 0 : 1) - (yearOk(b) ? 0 : 1) || a.t - b.t || (b.score || 0) - (a.score || 0))[0];
+      if (best) return { id: idOf(best), type: it.type, fuzzy: best.t >= 2 || !yearOk(best) || (best.t === 1.5 && !it.year) };
       if (loose) return { id: idOf(loose), type: it.type, fuzzy: true };   // loose match: flagged so the UI suggests Assist
       return null;
     },

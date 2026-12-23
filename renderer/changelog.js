@@ -1,6 +1,7 @@
 'use strict';
 /* What the "What's new" window shows. Newest first; add an entry with every release. */
 window.NNES_CHANGES = [
+  { v: '1.26.0', items: ['Better matching when the file name leaves out a colon, has a dash instead, or drops the subtitle.', 'Press Rescan once: titles that were not found, or only guessed, are tried again.'] },
   { v: '1.25.1', items: ['Fixed: loading stopped with "MDBList limit reached" when requests came too fast. Requests are now spaced out, and NNES waits and continues by itself.'] },
   { v: '1.25.0', items: ['Loading posters and ratings now uses about half as many MDBList requests.', 'Weekly score updates are fetched up to 200 titles at a time.'] },
   { v: '1.24.1', items: ['Fixed: the Library button opened nothing.'] },

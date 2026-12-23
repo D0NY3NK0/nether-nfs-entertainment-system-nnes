@@ -414,7 +414,10 @@ const metaOf = (sid, it) => mem('overrides.json')[ovKey(sid, it.id)] || mem('cac
 async function enrich(sid, items, token) {
   if (!rd('settings.json', {}).mdbKey) return;
   const cache = mem('cache.json'), ov = mem('overrides.json'), matches = mem('matches.json');
-  const pending = items.filter(it => !ov[ovKey(sid, it.id)] && !cache[cacheKey(it)]);
+  // titles an older way of matching could not find, or only guessed, are tried once more
+  const MATCHER = 2;
+  const done = k => !!cache[k] && !((cache[k].found === false || cache[k].fuzzy) && cache[k].mv !== MATCHER);
+  const pending = items.filter(it => !ov[ovKey(sid, it.id)] && !done(cacheKey(it)));
   const GROUP = 25;                       // titles per details request: large enough to save, small enough for posters to appear
   let n = 0, bad = 0, group = [];
   const live = () => enrichToken.get(sid) === token;
@@ -426,7 +429,8 @@ async function enrich(sid, items, token) {
     const now = group; group = [];
     const got = await popcorn.many(now.map(g => g.m));
     for (const { it, k, m } of now) {
-      cache[k] = got.get(m.id) || { found: false };
+      const meta = got.get(m.id) || (cache[k] && cache[k].found ? cache[k] : { found: false });
+      cache[k] = !meta.found || meta.fuzzy ? { ...meta, mv: MATCHER } : meta;
       delete matches[k]; tell(it, k);
     }
     keep();
@@ -438,11 +442,11 @@ async function enrich(sid, items, token) {
       if (!live()) return keep();
       const k = cacheKey(it);
       try {
-        if (cache[k]) tell(it, k);
+        if (done(k)) tell(it, k);
         else {
           const m = matches[k] || await popcorn.match(it);     // a match found earlier is not searched for again
           if (m) { matches[k] = m; group.push({ it, k, m }); }
-          else { cache[k] = { found: false }; tell(it, k); }
+          else { cache[k] = cache[k] && cache[k].found ? { ...cache[k], mv: MATCHER } : { found: false, mv: MATCHER }; tell(it, k); }
         }
         if (group.length >= GROUP) await fetchGroup();
         bad = 0;
